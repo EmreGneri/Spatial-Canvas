@@ -177,3 +177,22 @@ console.log('face relief: head pose is not amplified by strength');
   assert.equal(at(ucgenli.rel, 50, 28), at(cekirdek.rel, 50, 28), 'oval dışı geçiş çekirdekten');
 }
 console.log('face relief: triangle surface keeps sharp structure');
+
+// BÖLGESEL İŞLEME: yalnız yüz kutusu işlenir; yüz kutusunun dışı bit-aynı kalır ve kadrajın tamamı
+// yüzle dolu olmadığında da sonuç sonlu, 0..1 içinde ve yüzde değişmiş olur.
+{
+  const buyukW = w * 3, buyukH = h * 2, buyuk = new Float32Array(buyukW * buyukH).fill(0.4);
+  const yer = (a, dolgu = 0) => { const o = new Float32Array(buyukW * buyukH).fill(dolgu); for (let y = 0; y < h; y++) o.set(a.subarray(y * w, (y + 1) * w), (y + h / 2 | 0) * buyukW + w); return o; };
+  const yerel = yuzRolyefiUygula(depth, w, h, r, birim);
+  const genis = yuzRolyefiUygula(yer(depth, 0.4), buyukW, buyukH,
+    { ...r, rel: yer(r.rel), agirlik: yer(r.agirlik), ...(r.ust ? { ust: yer(r.ust), ustAgirlik: yer(r.ustAgirlik) } : {}), ...(r.duzlem ? { duzlem: yer(r.duzlem) } : {}) }, birim);
+  let disFark = 0, icFark = 0, n = 0;
+  for (let y = 0; y < buyukH; y++) for (let x = 0; x < buyukW; x++) {
+    const ix = x - w, iy = y - (h / 2 | 0), ic = ix >= 0 && ix < w && iy >= 0 && iy < h && r.agirlik[iy * w + ix] >= 0.999;
+    if (ic) { icFark = Math.max(icFark, Math.abs(genis[y * buyukW + x] - yerel[iy * w + ix])); n++; }
+    else if (!(ix >= -8 && ix < w + 8 && iy >= -8 && iy < h + 8)) disFark = Math.max(disFark, Math.abs(genis[y * buyukW + x] - Math.fround(0.4)));
+  }
+  assert.ok(n > 100 && icFark < 1e-5, `yüz içi, kadraj büyüyünce aynı (${icFark.toExponential(2)}, ${n} piksel)`);
+  assert.equal(disFark, 0, 'yüz kutusunun dışı bit-aynı');
+}
+console.log('face relief: only the face box is processed, same result');

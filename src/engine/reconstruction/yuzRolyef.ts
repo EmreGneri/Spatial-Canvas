@@ -115,31 +115,6 @@ function onYuzey(pts: readonly YuzNoktasi[], ucgenler: ArrayLike<number>, w: num
   return z;
 }
 
-function icindeMi(px: number, py: number, poly: readonly [number, number][]): boolean {
-  let ic = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i];
-    const [xj, yj] = poly[j];
-    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) ic = !ic;
-  }
-  return ic;
-}
-
-function kenaraUzaklik(px: number, py: number, poly: readonly [number, number][]): number {
-  let en = Infinity;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [ax, ay] = poly[j];
-    const [bx, by] = poly[i];
-    const dx = bx - ax;
-    const dy = by - ay;
-    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
-    const ex = ax + t * dx - px;
-    const ey = ay + t * dy - py;
-    en = Math.min(en, Math.hypot(ex, ey));
-  }
-  return en;
-}
-
 /**
  * Yüz noktalarından tam derinlik ızgarasında rölyef haritası. Noktalar kaynak görüntüye
  * normalize (0..1); derinlik haritası letterbox iç kırpımı olduğu için aynı en-boy oranında
@@ -202,28 +177,64 @@ export function yuzRolyefHaritasi(
   const sigma = Math.max(1, CEKIRDEK_ORANI * genislik);
   const r2max = (3 * sigma) ** 2;
   const inv2s2 = 1 / (2 * sigma * sigma);
+  // Per-frame use (video): flat arrays and a per-row candidate list. A point farther than the
+  // largest cutoff in y can never pass `d2 > kesme`, and the list keeps the original point order,
+  // so the sums are bit-identical to the plain loop over all points.
+  const np = pts.length;
+  const pX = new Float64Array(np), pY = new Float64Array(np), pZ = new Float64Array(np), pD = new Float64Array(np);
+  for (let k = 0; k < np; k++) { pX[k] = pts[k].x; pY[k] = pts[k].y; pZ[k] = pts[k].z; pD[k] = duz(pts[k].x, pts[k].y); }
+  const enGenisKesme = Math.sqrt(r2max) + gecis;
+  // Oval edges precomputed: the distance runs once per pixel of the face box (the hot path on video).
+  const ne = oval.length;
+  const eX = new Float64Array(ne), eY = new Float64Array(ne), eDx = new Float64Array(ne), eDy = new Float64Array(ne), eInv = new Float64Array(ne);
+  for (let i = 0, j = ne - 1; i < ne; j = i++) {
+    eX[i] = oval[j][0]; eY[i] = oval[j][1]; eDx[i] = oval[i][0] - oval[j][0]; eDy[i] = oval[i][1] - oval[j][1];
+    eInv[i] = 1 / (eDx[i] * eDx[i] + eDy[i] * eDy[i] || 1);
+  }
+  const ovalUzaklik = (px: number, py: number) => {
+    let en = Infinity;
+    for (let i = 0; i < ne; i++) {
+      const t = Math.max(0, Math.min(1, ((px - eX[i]) * eDx[i] + (py - eY[i]) * eDy[i]) * eInv[i]));
+      const ex = eX[i] + t * eDx[i] - px, ey = eY[i] + t * eDy[i] - py, d2 = ex * ex + ey * ey;
+      if (d2 < en) en = d2;
+    }
+    return Math.sqrt(en);
+  };
+  const ovalIcinde = (px: number, py: number) => {
+    let ic = false;
+    for (let i = 0; i < ne; i++) {
+      const yj = eY[i], yi = yj + eDy[i];
+      if ((yi > py) !== (yj > py) && px < (-eDx[i] * (py - yi)) / (yj - yi) + eX[i] + eDx[i]) ic = !ic;
+    }
+    return ic;
+  };
+  const satir = new Int32Array(np);
   for (let y = uy0; y <= uy1; y++) {
+    const py = y + 0.5;
+    let ns = 0;
+    for (let k = 0; k < np; k++) if (Math.abs(pY[k] - py) <= enGenisKesme) satir[ns++] = k;
     for (let x = ux0; x <= ux1; x++) {
-      const px = x + 0.5, py = y + 0.5;
-      const ic = icindeMi(px, py, oval);
-      const uzak = ic ? 0 : kenaraUzaklik(px, py, oval);
+      const px = x + 0.5;
+      const ic = ovalIcinde(px, py);
+      const uzak = ic ? 0 : ovalUzaklik(px, py);
       if (uzak >= gecis) continue;
       // Oval dışında en yakın noktalar 3σ'dan uzak olabilir: çekirdek kesmesi genişletilir
       // (normalize ağırlık yine en yakın bölgenin değerini verir → ağın doğal devamı).
       const kesme = ic ? r2max : (Math.sqrt(r2max) + uzak) ** 2;
       let sw = 0, sz = 0, sd = 0;
-      for (const p of pts) {
-        const d2 = (p.x - px) ** 2 + (p.y - py) ** 2;
+      for (let q = 0; q < ns; q++) {
+        const k = satir[q];
+        const d2 = (pX[k] - px) ** 2 + (pY[k] - py) ** 2;
         if (d2 > kesme) continue;
         const wk = Math.exp(-d2 * inv2s2);
-        sw += wk; sz += wk * p.z; sd += wk * duz(p.x, p.y);
+        sw += wk; sz += wk * pZ[k]; sd += wk * pD[k];
       }
       if (sw <= 0) continue;
       const i = y * w + x;
       let z = sz / sw, d = sd / sw;
       if (zOn && ic && zOn[i] < Infinity) {
         // Sınıra yakın iç bantta çekirdek değerine yumuşak dönüş: oval kenarında basamak olmaz.
-        const s = Math.min(1, kenaraUzaklik(px, py, oval) / yumusak);
+        const s = Math.min(1, ovalUzaklik(px, py) / yumusak);
         const k = s * s * (3 - 2 * s);
         z += k * (zOn[i] - z); d += k * (duz(px, py) - d);
       }
@@ -293,6 +304,41 @@ export function yuzRolyefiUygula(
 ): Float32Array {
   const out = Float32Array.from(depth);
   if (!(derinlikBirimiPiksel > 0)) return out;
+  // Only the face box is touched, so only the face box is processed (per video frame the full-frame
+  // pass cost 40-50 ms). The margin covers the 3 px box blur: results match the full-frame pass.
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let i = 0; i < out.length; i++) {
+    if (!(rolyef.agirlik[i] > 0) && !(rolyef.ustAgirlik && rolyef.ustAgirlik[i] > 0)) continue;
+    const x = i % w, y = (i - x) / w;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) return out;
+  const PAY = 4;
+  x0 = Math.max(0, x0 - PAY); y0 = Math.max(0, y0 - PAY); x1 = Math.min(w - 1, x1 + PAY); y1 = Math.min(h - 1, y1 + PAY);
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  if (bw === w && bh === h) return yuzRolyefiTamKare(depth, w, h, rolyef, derinlikBirimiPiksel);
+  const kes = (a: Float32Array) => {
+    const o = new Float32Array(bw * bh);
+    for (let y = 0; y < bh; y++) o.set(a.subarray((y0 + y) * w + x0, (y0 + y) * w + x0 + bw), y * bw);
+    return o;
+  };
+  const bolge = yuzRolyefiTamKare(kes(depth), bw, bh, {
+    otomatikGuc: rolyef.otomatikGuc, sacPayi: rolyef.sacPayi, rel: kes(rolyef.rel), agirlik: kes(rolyef.agirlik),
+    ...(rolyef.ust && rolyef.ustAgirlik ? { ust: kes(rolyef.ust), ustAgirlik: kes(rolyef.ustAgirlik) } : {}),
+    ...(rolyef.duzlem ? { duzlem: kes(rolyef.duzlem) } : {}),
+  }, derinlikBirimiPiksel);
+  for (let y = 0; y < bh; y++) out.set(bolge.subarray(y * bw, (y + 1) * bw), (y0 + y) * w + x0);
+  return out;
+}
+
+function yuzRolyefiTamKare(
+  depth: Float32Array,
+  w: number,
+  h: number,
+  rolyef: YuzRolyefi,
+  derinlikBirimiPiksel: number,
+): Float32Array {
+  const out = Float32Array.from(depth);
   // Çapa SABİT: oval içinde medyan(d − rel/birim). Yüzün genel uzaklığı modelden, şekli ve
   // EĞİMİ (baş öne/arkaya dönüşü) ağdan. Modelin kenar eğimine düzlem oturtmak ağın eğimini
   // eziyordu (alın burnun önüne geçti, ölçüldü 2026-10-12).

@@ -370,7 +370,7 @@ export function sampleVolumePositions(
   // ANATOMIC_DEPTH_RATIO'ya dokunulmaz — düzeltilen şey anatomi değil, kadraj
   // yönünün derinliğe sızmasıdır (yön bir sahne özelliği değildir).
   const zSpan = opts.referenceVideo
-    ? (body ? Math.min(2 / 1.4, 0.42 * 2 * body.rx) : range)
+    ? referenceVideoZSpan(body, range)
     : zSpanFromBody(body, depthWidth, depthHeight, halfH, range);
   const zUnit = zSpan / 2;
   // KONTUR DERİNLİK KENARI (fotoğraf; MoGe yolunun KENAR_RTOL ayıklamasının eşdeğeri):
@@ -818,6 +818,20 @@ export function zSpanFromBody(
   const halfWWorld = (depthWidth / depthHeight) * halfH;
   const frameShortHalf = Math.min(halfWWorld, halfH);
   return body ? (ANATOMIC_DEPTH_RATIO * 2 * Math.min(body.rx, body.ry)) / frameShortHalf : range;
+}
+
+/** Reference video z span (personal-video-parity.md); one rule for the sampler and the face relief unit. */
+function referenceVideoZSpan(body: BodyGeometry | null, range: number): number {
+  return body ? Math.min(2 / 1.4, 0.42 * 2 * body.rx) : range;
+}
+
+/** zSpan the sampler will use for a video frame (same silhouette, same body rule). */
+export function videoZSpan(
+  depth: Float32Array, depthWidth: number, depthHeight: number, foregroundMask: Float32Array | null,
+  halfH: number, range: number, aspect: number,
+): number {
+  const { alpha } = buildSilhouette(depth, depthWidth, depthHeight, foregroundMask);
+  return referenceVideoZSpan(computeReferenceVideoBody(alpha, depthWidth, depthHeight, halfH, aspect), range);
 }
 
 /** Derinlik + maske için sampler'ın kullanacağı zSpan (siluet aynı yoldan kurulur). */

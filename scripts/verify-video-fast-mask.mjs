@@ -151,7 +151,7 @@ const branch = body.slice(body.indexOf('if (fast) {'), body.indexOf('const mask 
 assert.match(branch, /maskRevision\+\+;/, 'in-flight IS-Net job dropped');
 assert.match(branch, /colorFrame: fast\.frame, job, fast: true \};/);
 assert.match(branch, /else if \(videoMask\?\.fast\) \{\s*videoMask = null;/, 'no person: a fast mask is never kept stale');
-assert.match(app, /onColorFrame: fastModel \? \(frame, mediaTime\) => \{\s*const worker = fastWorker;\s*if \(!worker \|\| segmentKapaliRef\.current\) return;/, 'latch on: no Worker job');
+assert.match(app, /onColorFrame: \(frame, mediaTime\) => \{\s*if \(yuzIzgara\) videoYuz\?\.iste\([^\n]*\);\s*const worker = fastWorker;\s*if \(!worker \|\| segmentKapaliRef\.current\) return;/, 'latch on (or no fast model): no mask Worker job; the face job is independent of the mask');
 assert.match(app, /if \(iptal \|\| !mask \|\| fastWorker !== worker\) return;/, 'a result from a replaced Worker or an old video is dropped');
 assert.match(app, /fastSentFrame = frame;\s*worker\.segment\(frame\)/);
 // Live mask: only while in use, separation on, and not from before a seek; off on every way out.

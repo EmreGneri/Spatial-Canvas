@@ -60,7 +60,7 @@ import { buildShellMesh, type ShellMeshData } from './reconstruction/mesh.ts';
 import { applySeparationCrop, computeMaskCropRect, cropChannels, kabukMaskesi } from './reconstruction/crop.ts';
 import { buildMetricPhotoShell, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
 import { photoReferenceCamera } from './reconstruction/photoPerspective.ts';
-import { subjectZSpan } from './reconstruction/sampler.ts';
+import { subjectZSpan, videoZSpan } from './reconstruction/sampler.ts';
 import { yuzRolyefiUygula, type YuzRolyefi } from './reconstruction/yuzRolyef.ts';
 import { inpaintMaskedPhoto } from './reconstruction/photo-inpaint.ts';
 import type { CameraPose, MediaType } from './preset';
@@ -88,6 +88,12 @@ export interface TickablePass {
  */
 /** Video kenar temizliği varsayılan gücü (0 kapalı … 4). 0: referans yoldaki video görünümü (2026-10-25); kaydırıcı açar. */
 export const VIDEO_EDGE_CLEANUP_DEFAULT = 0;
+
+/** Release within 8 degrees of a quarter turn lands exactly on it (portrait <-> landscape). */
+export function snapRoll(roll: number): number {
+  const quarter = Math.round(roll / (Math.PI / 2)) * (Math.PI / 2);
+  return Math.abs(roll - quarter) < (8 * Math.PI) / 180 ? quarter % (2 * Math.PI) : roll;
+}
 
 export class Engine {
   // Güç 2: ucuzlatılmış CPU çekirdeği setDepth başına ~4-5 ms ekliyor (eskiden 11-13 ms);
@@ -404,6 +410,11 @@ export class Engine {
   private swaySpeed = 1;
   /** OrbitControls sürüklerken sway duraklar — elle kontrolle çakışmasın. */
   private userInteracting = false;
+  /** View roll (radians) about the view axis: Shift+drag turns the scene in the screen plane,
+   *  e.g. a portrait video laid landscape. Applied after OrbitControls, which has no roll. */
+  private viewRoll = 0;
+  /** Cached video z span for the face relief unit (see setDepth). */
+  private videoYuzSpan: { boyut: number; kalan: number; deger: number } | null = null;
 
   /** Çizim sonrası kanca (tracker HUD). Bkz. `setFrameTap`. */
   private frameTap: ((view: HTMLCanvasElement) => void) | null = null;
@@ -545,6 +556,7 @@ export class Engine {
       this.pushLookUniforms();
       this.applySway(dt);
       this.controls.update();
+      if (this.viewRoll) this.camera.rotateZ(this.viewRoll);
       // SPLAT: alpha blend sırası CPU'da kurulur. controls.update()'ten SONRA
       // (kamera matrisi güncel) ve composer.render()'dan ÖNCE olmalı — bir kare
       // gecikmiş sıra, dönüş sırasında görünür popping demektir.
@@ -1601,6 +1613,7 @@ setPointsMaterial(material: THREE.Material) {
     // ekranda kalır ve "sıfırlandı" izlenimini bozar.
     this.feedbackPass.requestClear();
     if (opts.camera !== false) {
+      this.viewRoll = 0;
       this.camera.position.copy(this.cameraHome.pos);
       this.controls.target.copy(this.cameraHome.target);
       this.controls.update();
@@ -2078,7 +2091,7 @@ if (entry && entry.material !== this.pointsMaterial) {
     );
     // Yüz rölyefi fiziksel şekli verir; kenar dökümü orada ikinci kez geriye bükmesin (sampler.ts).
     let yuzKorumasi: Float32Array | undefined;
-    if (rolyefler.length && !this.videoTexture && !metricProjection) {
+    if (rolyefler.length && !metricProjection) {
       const rect = crop.depthWidth !== width || crop.depthHeight !== height
         ? (mask ? computeMaskCropRect(mask, width, height) : null) : null;
       const kes = (a: Float32Array) => (rect ? cropChannels(a, width, height, 1, rect).data : a);
@@ -2092,7 +2105,15 @@ if (entry && entry.material !== this.pointsMaterial) {
         };
         if (rol.rel.length !== crop.depthWidth * crop.depthHeight) continue;
         yuzKorumasi = rol.agirlik;
-        const zSpan = subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask ?? null, halfH, POINTS_DEPTH_RANGE);
+        // Video: the span follows the silhouette's width, which moves slowly; rebuilding the silhouette
+        // for it on every depth frame cost ~20 ms, so it is refreshed every 8th frame.
+        if (this.videoTexture && (this.videoYuzSpan === null || this.videoYuzSpan.kalan-- <= 0 || this.videoYuzSpan.boyut !== width * height)) {
+          this.videoYuzSpan = { boyut: width * height, kalan: 7, deger: videoZSpan(crop.depth, crop.depthWidth, crop.depthHeight,
+            crop.mask ?? null, halfH, POINTS_DEPTH_RANGE, sourceAspect) };
+        }
+        const zSpan = this.videoTexture
+          ? this.videoYuzSpan!.deger
+          : subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask ?? null, halfH, POINTS_DEPTH_RANGE);
         crop.depth = yuzRolyefiUygula(crop.depth, crop.depthWidth, crop.depthHeight, rol, (zSpan * crop.depthHeight) / (2 * halfH));
       }
     }
@@ -2442,6 +2463,38 @@ depth,
   private setupMouse() {
     const dom = this.renderer.domElement;
     const sim = this.simulation;
+    // Shift + left drag rolls the view around the canvas centre. Capture phase + stopImmediatePropagation
+    // keeps OrbitControls (which would pan on Shift) out of this gesture.
+    let rollPointer = -1, rollAngle = 0;
+    const angleAt = (e: PointerEvent) => {
+      const r = dom.getBoundingClientRect();
+      return Math.atan2(r.top + r.height / 2 - e.clientY, e.clientX - (r.left + r.width / 2));
+    };
+    dom.addEventListener('pointerdown', (e) => {
+      if (!e.shiftKey || e.button !== 0 || !this.controls.enabled) return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      rollPointer = e.pointerId;
+      rollAngle = angleAt(e);
+      this.userInteracting = true;
+      dom.setPointerCapture(e.pointerId);
+    }, { capture: true });
+    dom.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== rollPointer) return;
+      const a = angleAt(e);
+      // Rolling the camera one way turns the picture the other way: subtract so the scene follows the cursor.
+      this.viewRoll -= Math.atan2(Math.sin(a - rollAngle), Math.cos(a - rollAngle));
+      rollAngle = a;
+    });
+    const endRoll = (e: PointerEvent) => {
+      if (e.pointerId !== rollPointer) return;
+      rollPointer = -1;
+      this.viewRoll = snapRoll(this.viewRoll);
+      this.userInteracting = false;
+      this.rebaseSway();
+    };
+    dom.addEventListener('pointerup', endRoll);
+    dom.addEventListener('pointercancel', endRoll);
     dom.addEventListener('pointerenter', () => {
       sim.uniforms.uMouseActive.value = 1;
     });

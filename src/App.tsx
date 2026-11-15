@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { yuzNoktalari } from './engine/vision/yuzTespit';
+import { videoYuzYukle, type VideoYuz } from './engine/vision/videoYuz';
 import { beginPhotoMeasurement } from './engine/photoMeasurement';
 import { yuzRolyefHaritasi, type YuzRolyefi } from './engine/reconstruction/yuzRolyef';
 import { photoPerspectiveEnabled, type PhotoCameraInput } from './engine/reconstruction/photoPerspective';
@@ -246,6 +247,8 @@ const YUZ_GUCU = (() => {
   const v = Number(ham);
   return Number.isFinite(v) && v > 0 ? Math.min(v, 4) : 0;
 })();
+/** Video face relief (default on; `?videoYuz=0` restores plain model depth on video). */
+const VIDEO_YUZ = typeof location === 'undefined' || new URLSearchParams(location.search).get('videoYuz') !== '0';
 export default function App() {  const containerRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<Engine | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -1072,12 +1075,22 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     // The mask only sets particle opacity. Re-applying the last depth lets a
     // mask that arrives while the video is paused take effect immediately.
     let lastCategoryAt = -Infinity;
+    let videoYuz: VideoYuz | null = null;
+    let yuzIzgara: [number, number] | null = null;
+    const yuzOtomatik = new URLSearchParams(location.search).get('yuz') === null;
+    if (VIDEO_YUZ && YUZ_GUCU > 0) void videoYuzYukle().then((v) => { if (!iptal) videoYuz = v; }, (err) => console.warn('[videoYuz]', err));
     const applyDepth = (d: LiveDepthResult, fromCache = false) => {
       if (iptal || !isCurrent() || videoRef.current !== video) return;
       // Duraklatılmış karede canlı 378 sonucu hazır kareyi bilerek geçer (aynı medya zamanı).
       if (!fromCache && !video.paused && preparedVideoUsableRef.current && preparedFrameTimeRef.current >= d.mediaTime) return;
       // Referans yol gibi kurulu maske her karede (kaydırma koluyla izlenerek) kullanılır.
       const mask = segmentRef.current ? (d.flowMask ?? videoMask ?? pausedPreparedMask(d.mediaTime)) : null;
+      // Face relief on the frame this depth came from, as in the photo path (shape from the face mesh,
+      // position from the model). No colour frame or no face: plain model depth.
+      // Face relief on the frame this depth came from, as in the photo path (shape from the face mesh,
+      // position from the model). Built in a Worker during inference; no face: plain model depth.
+      yuzIzgara = [d.width, d.height];
+      engineRef.current?.setYuzRolyefi(videoYuz?.al(d.colorFrame, d.width, d.height) ?? null);
       engineRef.current?.setDepth(d.data, d.width, d.height,
         mask?.data, mask?.width, mask?.height, d.colorFrame, d.flowConfidence);
       appliedVideoMaskRef.current = mask ?? null;
@@ -1405,6 +1418,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           // The driver keeps looped masks; only a user seek shows a different subject.
           onDiscontinuity: (reason) => {
             lastDepth = null;
+            videoYuz?.sifirla();
             // Flaş/hızlı pan kesme sanılabilir; maske yeniden yakalama (saniyelerce
             // GPU) kesme kaynaklıysa 10 sn'de en fazla bir kez (F13).
             const cutTooSoon = reason === 'scene-cut' && performance.now() - lastCutMaskReset < 10_000;
@@ -1425,7 +1439,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           onStaleDrop: () => { staleDrops++; },
           // The Worker segments the depth frame's colour frame while the GPU runs the depth model on it
           // (docs/benchmarks/video-fast-mask.md). A replaced frame resolves null.
-          onColorFrame: fastModel ? (frame, mediaTime) => {
+          onColorFrame: (frame, mediaTime) => {
+            if (yuzIzgara) videoYuz?.iste(frame, yuzIzgara[0], yuzIzgara[1], YUZ_GUCU, yuzOtomatik);
             const worker = fastWorker;
             if (!worker || segmentKapaliRef.current) return;
             const startAt = performance.now();
@@ -1446,7 +1461,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                 job.appliedAt = performance.now();
               }
             }, (err) => { if (!iptal && fastWorker === worker) stopFastMask(err); });
-          } : undefined,
+          },
           onError: (err, ardisik) =>
             say(`canlı derinlik hatası (${ardisik}/3): ${err instanceof Error ? err.message : String(err)}`),
           onVazgec: () => {
@@ -2341,7 +2356,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           efektler
         </button>
         {tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
-          sürükle-bırak · tıkla-döndür · hover = kuvvet
+          sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
         </span>}
         {playbackVideo && <LiveVideoControls video={playbackVideo} stats={liveStats} onError={say} />}
         {!!videoDosya && videoPreparationAsk && <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
@@ -2436,7 +2451,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       {/* İpucu şeridi: eskiden butonların ARASINDAydı ve dar pencerede
           kırpılıyordu — kendi satırına alındı. */}
       {!tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk, marginTop: -4 }}>
-        sürükle-bırak · tıkla-döndür · hover = kuvvet
+        sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
       </span>}
 
       {/* ÇALIŞMA ALANI — üç sütun: canvas · kütüphane (ince) · efektler.
