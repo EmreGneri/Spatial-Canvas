@@ -248,6 +248,7 @@ class SpatialCanvasElement extends HTMLElement {
       const depth = await estimateDepth(img, FOTO_KALITE);
       if (!current()) return;
       engine.setPhoto(img);
+      engine.setSahneDerinligi(depth.sahneDerinligi ?? null);
       engine.setMetricPhotoGeometry(depth.metricGeometry ?? null);
       engine.setDepth(depth.data, depth.width, depth.height);
     } catch (err) {

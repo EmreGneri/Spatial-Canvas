@@ -280,6 +280,12 @@ export type DepthResult = {
   subjectMask?: Float32Array;
   /** Maskedeki kapalı deliklerin ölçümü (alan, derinlik farkı, doldu mu). */
   delikTani?: DelikOlcum[];
+  /**
+   * Özne germesinden ÖNCEKİ derinlik (aynı eğim sınırlayıcıdan geçmiş). Germe öznenin rölyefini
+   * öznenin genişliğine göre ölçeklenen çizim için açar; nesne ayırma KAPALIYKEN motor tüm kareyi
+   * sabit ölçekle çizer ve gerilmiş özne öne fırlar — o mod bunu kullanır. Yalnız germe uygulandıysa.
+   */
+  sahneDerinligi?: Float32Array;
 };
 
 export type DepthEstimateOptions = {
@@ -314,6 +320,11 @@ export type DepthEstimateOptions = {
    * yardımcı listeliyorsa; 'david': yoksa tarayıcıda. Özne maskesi yoksa ya da hata → eski maske.
    */
   insanMaskesi?: 'david' | 'otomatik';
+  /**
+   * true dönerse DAViD insan maskesi atlanır (kişi olmayan sahne; ui/category.ts). Özne maskesi
+   * hazır olduktan sonra çağrılır. Hata ya da false → eski yol.
+   */
+  insanMaskesiniAtla?: () => Promise<boolean>;
   /** DA3 disparite kayması (yalnız yardımcı yolunda); varsayılan SHIFT_K=0.5. SfM'e afin hizalanan yollar 0 verir. */
   da3Kayma?: number;
   /**
@@ -803,6 +814,7 @@ export async function estimateDepth(
           ? fillSoftMaskInterior(subject, outWidth, outHeight)
           : foregroundMask(normalized, outWidth, outHeight))
       : null;
+  const germeOncesi = stretchEnabled ? Float32Array.from(normalized) : null;
   if (stretchEnabled) {
     // Fotoğrafın yakın kuyruğu doğrusal kalır; canlı yol eski eğriyi kullanır.
     applyForegroundStretch(normalized, maskFg!, outWidth, outHeight, STRETCH_TRIM_PCT, undefined, subject !== null, PHOTO_STRETCH_MAX_GAIN);
@@ -835,17 +847,30 @@ export async function estimateDepth(
   } else {
     limited = limitDepthSlope(normalized, outWidth, outHeight, null);
   }
+  // Ayırma kapalı çizim için germesiz kopya: aynı iki bölgeli eğim sınırlaması.
+  let sahneDerinligi: Float32Array | undefined;
+  if (germeOncesi && subject) {
+    const ic = limitDepthSlope(germeOncesi, outWidth, outHeight, subject, MAX_SLOPE_PER_PX, 4, true);
+    const dis = new Float32Array(subject.length);
+    for (let i = 0; i < subject.length; i++) dis[i] = subject[i] >= 0.5 ? 0 : 1;
+    sahneDerinligi = limitDepthSlope(ic, outWidth, outHeight, dis);
+  } else if (germeOncesi) {
+    sahneDerinligi = limitDepthSlope(germeOncesi, outWidth, outHeight, null);
+  }
   let cikti = limited, david: DepthResult['david'];
   if (opts.insanDerinligi === 'david') {
     const f = await davidUygula(limited, outWidth, outHeight, source, subject, trace);
     if (f) ({ data: cikti, tani: david } = f);
   }
   // subject, delikDoldur'da zaten deliği kapatılmış maske (doldurulmusMaske).
-  const dm = await applyDavidMask(opts.insanMaskesi, source, subject, outWidth, outHeight, trace);
+  const atla = opts.insanMaskesi && subject && opts.insanMaskesiniAtla
+    ? await opts.insanMaskesiniAtla().catch(() => false) : false;
+  const dm = atla ? null : await applyDavidMask(opts.insanMaskesi, source, subject, outWidth, outHeight, trace);
   return {
     data: cikti, width: outWidth, height: outHeight, sourceModel: photoModel, subjectMask: dm?.maske ?? doldurulmusMaske, delikTani,
     ...(photoDisparity ? { metricGeometry: relativePhotoGeometry(photoDisparity, outWidth, outHeight, opts.photoCamera!, { shift: photoShift, mask: subject ?? undefined }) } : {}),
     ...(david ? { david } : {}), ...(dm ? { davidMaske: dm.tani } : {}),
+    ...(sahneDerinligi && !david ? { sahneDerinligi } : {}),
   };
   } finally {
     davidPrefetch.released = true;
@@ -1330,8 +1355,27 @@ function smoothstep(e0: number, e1: number, x: number): number {
 // ---------------------------------------------------------------------------
 
 const FOREGROUND_STRETCH_DEFAULT = true;
-/** Fotoğrafta baş/boyun aralığını büyütürken yakın kolu düz bir rafa sıkıştırma. */
-const PHOTO_STRETCH_MAX_GAIN = 1.3;
+/**
+ * Fotoğraf germesinin kazanç tavanı (doğrusal, raf yok). Kazanç öznenin İÇİNDEN (maske ≥ 0,5)
+ * ölçülür; 2026-11-17 öncesi yumuşak kenarı da sayan aralık kazancı ~1'e düşürüyor, gövde
+ * yandan levha kalıyordu (ölçüm: CHANGELOG 2026-11-17). 3: ayna selfie gövde kalınlık/genişlik
+ * 0,21 → 0,49; portreler zaten doygun, ~değişmez.
+ */
+const PHOTO_STRETCH_MAX_GAIN = 3;
+/** Kazanç aralığı yalnız bu maske değerinin üstündeki (öznenin içi) piksellerden ölçülür. */
+const PHOTO_STRETCH_CORE_MASK = 0.5;
+/** Kazanç aralığı için öznenin içinde iki uçtan kesilen pay. */
+const PHOTO_STRETCH_TRIM = 0.02;
+/** Yumuşak dirsek genişliği: [0,1] sınırına bu kadar yaklaşan değerler sıkıştırılmaya başlar. */
+const PHOTO_STRETCH_KNEE = 0.1;
+
+/** [0,1] dışına taşan doğrusal değeri sınır içine sıralı ve sürekli türevle katlar (sert kırpma rafı yok). */
+function photoStretchKnee(y: number): number {
+  const k = PHOTO_STRETCH_KNEE;
+  if (y > 1 - k) return 1 - k + k * (1 - Math.exp(-(y - (1 - k)) / k));
+  if (y < k) return k - k * (1 - Math.exp(-(k - y) / k));
+  return y;
+}
 export const SOBEL_RELIEF_DEFAULT = 0.02;
 /** Stretch hedef aralığı: tam [0,1]'e açmak arka planla çakışırdı. */
 const STRETCH_LO = 0.1;
@@ -1668,16 +1712,27 @@ export function applyForegroundStretch(
   if (count === 0) return;
   const rawSpan = mx - mn;
   if (photoMaxGain !== undefined) {
-    if (!(rawSpan > 1e-4)) return;
-    // Uç yüzdelikleri kesmek yakın uzvu düzleştirir; gerçek uçlarla tek eğim kullan.
-    const gain = Math.min(Math.max(1, photoMaxGain), 1 / rawSpan);
-    const halfSpan = rawSpan * gain / 2;
-    const midpoint = (mn + mx) / 2;
+    // Aralık öznenin içinden (maske ≥ 0,5) ve uçlardan %2 kesilerek: yumuşak kenar ve uç pikseller
+    // (maskeye sızmış arka plan, öne uzanan el) aralığı şişirip kazancı ~1'e düşürüyordu.
+    // Kesilen uçlar kırpılmaz: aşağıdaki yumuşak dirsek onları sıralı biçimde sıkıştırır (raf yok).
+    const ic: number[] = [];
+    for (let i = 0; i < depth.length; i++) if (mask[i] >= PHOTO_STRETCH_CORE_MASK) ic.push(depth[i]);
+    let cmn = mn, cmx = mx;
+    if (ic.length) {
+      ic.sort((x, y) => x - y);
+      cmn = ic[Math.floor(PHOTO_STRETCH_TRIM * (ic.length - 1))];
+      cmx = ic[Math.ceil((1 - PHOTO_STRETCH_TRIM) * (ic.length - 1))];
+    }
+    const span = cmx - cmn;
+    if (!(span > 1e-4)) return;
+    const gain = Math.min(Math.max(1, photoMaxGain), 1 / span);
+    const halfSpan = span * gain / 2;
+    const midpoint = (cmn + cmx) / 2;
     const center = Math.max(halfSpan, Math.min(1 - halfSpan, midpoint));
     for (let i = 0; i < depth.length; i++) {
       const m = mask[i];
       if (m <= 0.001) continue;
-      const target = Math.max(0, Math.min(1, center + (depth[i] - midpoint) * gain));
+      const target = photoStretchKnee(center + (depth[i] - midpoint) * gain);
       depth[i] += (target - depth[i]) * m;
     }
     return;

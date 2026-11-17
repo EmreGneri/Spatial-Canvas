@@ -124,6 +124,8 @@ export class Engine {
   /** setPhoto ile alÄ±nan fotoÄŸraf pikselleri (0..1, interleaved rgb) â€” CPU
    *  Ã¶rneklemesi iÃ§in saklanÄ±r; GPU tarafÄ± imageColorTexture'tÄ±r. */
   private photoData: Float32Array | null = null;
+  /** Germesiz fotoğraf derinliği (DepthResult.sahneDerinligi): nesne ayırma KAPALIYKEN çizilir. */
+  private sahneDerinligi: Float32Array | null = null;
   private metricPhotoGeometry: MetricPhotoGeometry | null = null;
   private photoCapture: { projection: ReturnType<typeof createMetricPhotoProjection>; geometry: MetricPhotoGeometry } | null = null;
   private photoWidth = 0;
@@ -2059,9 +2061,11 @@ if (entry && entry.material !== this.pointsMaterial) {
     // küçülür. Video/kamerada uygulanmaz (pahalı bileşen analizini 10
     // fps'te tekrarlamamak için) — yalnızca fotoğraf, `!this.videoTexture`.
     const fullPhotoScene = !this.videoTexture && !!this.photoData && !this.objectSeparation;
+    // Ayırma kapalı: tüm kare sabit ölçekle çizilir, gerilmiş özne öne fırlardı → germesiz derinlik.
+    const sahne = fullPhotoScene && this.sahneDerinligi?.length === data.length ? this.sahneDerinligi : null;
     const crop = applySeparationCrop(
       {
-        depth: data,
+        depth: sahne ?? data,
         depthWidth: width,
         depthHeight: height,
         mask: fullPhotoScene ? undefined : mask,
@@ -2260,8 +2264,14 @@ if (this.photoData) {
    * Kamera/video yolu setPhoto Ã§aÄŸÄ±rmaz â†’ video dokusu yoksa uHasImage = 0,
    * shader'lar varsayÄ±lan derinlik rampasÄ±na dÃ¼ÅŸer.
    */
+  /** Bir sonraki setDepth'ten önce verilir; boyutu derinlikle uyuşmazsa yok sayılır. setPhoto temizler. */
+  setSahneDerinligi(data: Float32Array | null) {
+    this.sahneDerinligi = data;
+  }
+
   setPhoto(source: HTMLCanvasElement | HTMLImageElement) {
     this.gaussianSource = 'point-cloud';
+    this.sahneDerinligi = null;
     // Tur 12: eski renk Ã¶nbelleÄŸi tamamen temizlenir (hayalet yok).
     this.releasePhoto();
     const width = source instanceof HTMLCanvasElement ? source.width : source.naturalWidth;

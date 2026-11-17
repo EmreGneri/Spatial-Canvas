@@ -38,3 +38,6 @@ olcum-out/
 sidecar/.venv
 sidecar/models
 __pycache__
+
+# Kategori ölçüm seti — internetten indirilen + yerel fotoğraflar, repo geçmişine girmez
+assets/kategori/

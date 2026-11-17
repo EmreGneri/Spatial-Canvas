@@ -22,7 +22,7 @@ try {
   const element = new Element();
   const engine = name => ({
     setPhoto(image) { calls.push(`${name}:${image.name}`); },
-    setMetricPhotoGeometry() {}, setDepth() {}, dispose() {},
+    setSahneDerinligi() {}, setMetricPhotoGeometry() {}, setDepth() {}, dispose() {},
   });
   element.engine = engine('first');
   const a = element.loadSource('A'), b = element.loadSource('B');

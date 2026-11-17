@@ -40,7 +40,7 @@ import { kaynakBelirle } from './ui/presetOnizleme';
 import { soganAcilisGerekliMi, sunumAcikMi } from './ui/sunumModu';
 import { applyRenderState, serializeRenderState } from './shaders/renderPreset';
 import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
-import { classifyCategory, type CategoryInput } from './ui/category';
+import { categorySignals, classifyCategory, faceHeightFraction, headCropFaceHeight, type CategoryInput } from './ui/category';
 import { useDarEkran } from './ui/useDarEkran';
 import { ACILIS_BOY, ACILIS_EN, ACILIS_NOTU, acilisDerinligi, BINALAR, GOK, KURE, UFUK_Y, ZEMIN } from './ui/acilisSahnesi';
 import { indirmeDinle, indirmeSifirla } from './indirmeIlerleme';
@@ -713,6 +713,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       let depth: Partial<Awaited<ReturnType<typeof estimateDepth>>> & { data: Float32Array; width: number; height: number };
       let photoFace: Awaited<ReturnType<typeof yuzNoktalari>> | undefined;
       let photoFacePending: Promise<Awaited<ReturnType<typeof yuzNoktalari>>> | undefined;
+      // Kategori bir kez belirlenir (DAViD kapısı ve kayıt aynı sonucu kullanır). Yüz yolu ile
+      // aynı tespiti paylaşır; tüm karede yüz yoksa maskenin baş kırpığında bir kez daha bakar.
+      let kategoriSozu: Promise<ReturnType<typeof classifyCategory>> | undefined;
+      const kategoriBelirle = () => kategoriSozu ??= (async () => {
+        if (photoFace === undefined) photoFace = await (photoFacePending ?? yuzNoktalari(source));
+        const m = mask ? { data: mask, width: maskW, height: maskH } : null;
+        const kirpik = !photoFace && m ? await headCropFaceHeight(source, m, yuzNoktalari) : null;
+        return classifyCategory(categorySignals(source, { ...categoryMask, mask: m,
+          faceHeight: photoFace ? faceHeightFraction(photoFace.noktalar) : kirpik }));
+      })();
       if (analitikDerinlik) {
         depth = { data: analitikDerinlik, width: source.width, height: source.height };
         say(ACILIS_NOTU);
@@ -763,6 +773,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               },
             } : {}),
             ...(photoCamera ? { photoCamera } : {}),
+            // Manzara/ufuk sahnesinde kişi yok: DAViD insan maskesi (~6 sn WebGPU) boşa koşmasın.
+            // Yalnız 'doğa/sahne': etiketli sette hiçbir kişi fotoğrafı bu sınıfa düşmedi (olc-kategori.mjs).
+            insanMaskesiniAtla: async () => (await kategoriBelirle()).kategori === 'doğa/sahne',
             ...(mask ? { subjectMask: { data: mask, width: maskW, height: maskH } } : {}) },
         ));
         if (!isCurrent()) return;
@@ -782,6 +795,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // varsayılan mavi rampa yerine orijinal RGB). Kamera/video yolu bu
       // çağrıyı yapmaz → shader'lar derinlik rampasına düşer.
       olcSync('geometry.photo-colors', () => engineRef.current!.setPhoto(source));
+      engineRef.current!.setSahneDerinligi(depth.sahneDerinligi ?? null);
       engineRef.current!.setMetricPhotoGeometry(depth.metricGeometry ?? null);
       // YÜZ RÖLYEFİ (varsayılan, ?yuz=0 kapatır): MediaPipe yüz ağının 3B şekli yüz bölgesine işlenir
       // (yuzRolyef.ts). Yüz bulunamazsa ya da kapalıysa null → eski davranış birebir.
@@ -799,16 +813,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       }
       engineRef.current!.setYuzRolyefi(rolyef);
       if (!analitikDerinlik && isCurrent()) {
-        // Yalnız kayıt: mevcut yüz sonucunu kullan; ek model çağrısı yapma.
         try {
-          const canvas = document.createElement('canvas');
-          const scale = Math.min(1, 128 / Math.max(source.width, source.height));
-          canvas.width = Math.max(1, Math.round(source.width * scale));
-          canvas.height = Math.max(1, Math.round(source.height * scale));
-          const context = canvas.getContext('2d');
-          context?.drawImage(source, 0, 0, canvas.width, canvas.height);
-          const result = classifyCategory({ ...categoryMask, faceDetected: photoFace === undefined ? undefined : !!photoFace,
-            frame: context?.getImageData(0, 0, canvas.width, canvas.height) });
+          const result = await kategoriBelirle();
+          if (!isCurrent()) return;
+          measurementMeta.category = result.kategori;
           console.info('[category:photo]', result);
           say(`kategori: ${result.kategori} · sezgisel puan ${result.guven.toFixed(2)} (kalibre değil)`);
         } catch (error) { console.warn('[category:photo] signals unavailable', error); }

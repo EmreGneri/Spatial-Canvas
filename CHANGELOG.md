@@ -3,6 +3,50 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-11-17 — Gövde fotoğrafları yandan levha olmaktan çıktı
+
+- Kök neden: fotoğraf germesinin kazancı `min(1,3, 1 / aralık)` idi ve aralık maskenin yumuşak
+  kenarını (maske ≥ 0,1, arka plan derinliği) ile uç pikselleri (öne uzanan el, sızan arka plan)
+  de sayıyordu. Gövdede aralık ~0,8'e şişiyor, kazanç ~1'e düşüyor, germe fiilen çalışmıyordu.
+  Örnekleyicinin zSpan'ı gövde ve portrede benzer (1,0–1,4); fark motora giren derinlikteydi.
+- Düzeltme (`applyForegroundStretch`, yalnız fotoğraf kolu): aralık öznenin içinden (maske ≥ 0,5)
+  ve iki uçtan %2 kesilerek ölçülür; tavan 1,3 → 3. Kesilen uçlar kırpılmaz, [0,1] sınırına
+  yaklaşınca yumuşak bir dirsekle sıralı biçimde katlanır (`photoStretchKnee`): öne uzanan el rafa
+  basılmaz, eşleme tekdüze kalır. Canlı/video kolu değişmedi.
+- Ölçüm (tarayıcı yolu, son nokta bulutu, gövde orta bandı kalınlık/genişlik; gerçek gövde ≈0,55
+  varsayımdır): ayna selfie 0,21 → 0,49 · oturan 0,18 → 0,40 · yüksek açı selfie 0,38 → 0,44 ·
+  portreler 0,43 → 0,51 ve 0,55 → 0,56. Yer gerçeği yok; görsel kıyas
+  `assets/kategori/karsilastirma.html` (repo dışı).
+- Bilinen yan etki: cephe ve manzara da daha derin çıkar; cephedeki mevcut kavis daha belirgin
+  görünür.
+- Nesne ayırma KAPALIYKEN germe kullanılmaz: o mod tüm kareyi sabit ölçekle (z = (d − 0,5)·2)
+  çizer, öznenin genişliğine bağlı zSpan yoktur; gerilmiş özne (kafa, el) sahneden öne fırlıyordu.
+  `estimateDepth` germeden önceki derinliği aynı eğim sınırlayıcıdan geçirip `sahneDerinligi`
+  olarak da döner; motor ayırma kapalıyken onu çizer (`setSahneDerinligi`, App ve embed).
+  Ölçüm (asansör fotoğrafı, özne z yayılımı): ayırma kapalı 1,064 (bugünkü değişikliklerden
+  önce) → 1,040; ayırma açık 0,646 → 0,940.
+
+## 2026-11-17 — Fotoğraf kategorisi ölçüldü; manzarada DAViD atlanır
+
+- `classifyCategory` artık `vücut` sınıfını da verir: yüz yüksekliği / özne maskesi yüksekliği
+  `VUCUT_ORANI` (0,27) altındaysa gövde baskın sayılır; maske yoksa yüzün kare payı
+  `VUCUT_YUZ_PAYI` (0,22) ölçüt olur.
+- Yüz modelinin dedektörü kısa menzilli: boydan çekimlerde tüm karede yüz bulunmuyordu. Tüm
+  karede yüz yoksa ve özne maskesi kabul edildiyse maskenin üst bandından kare bir baş kırpığında
+  bir kez daha bakılır (`headCropFaceHeight`, aynı model, ek indirme yok).
+- Mimari ve sahne eşikleri gerçek fotoğraflara göre yeniden seçildi (eski eşikler 11 cepheden
+  hiçbirini tanımıyordu).
+- Ölçüm: 76 fotoğraflık etiketli set (62 Wikimedia Commons, 14 yerel; repoya girmez,
+  `assets/kategori/`), `scripts/olc-kategori.mjs` + `bench/kategori.html`. Doğru 59/76
+  (%77,6). Kişi fotoğraflarının hiçbiri `doğa/sahne` olmadı; 3/29 vücut fotoğrafı `mimari` oldu.
+  Eşikler aynı sette seçildi; ayrı bir test setiyle doğrulanmadı.
+- İşlemeye tek bağlantı: kategori `doğa/sahne` ise DAViD insan maskesi koşmaz
+  (`insanMaskesiniAtla`). DAViD maskesi WebGPU'da fotoğraf başına ~6–7 sn sürüyor; kişi yok
+  sahnede kesişim zaten reddediliyordu. Manzara örneğinde tek koşu: 32,3 → 29,8 sn.
+- Bağlanmayan: vücutta `ANATOMIC_DEPTH_RATIO` düşürülmedi. Gün E'deki 1,26× "derin" bulgusu
+  varsayılan antropometriye dayanıyor ve özgün şikâyet gövde fotoğraflarının DÜZ görünmesiydi;
+  oranı düşürmek bunu ağırlaştırır.
+
 ## 2026-11-08 — Canlı videoda daha hızlı kişi maskesi
 
 - Hızlı maske: `selfie` Worker'da CPU delegesiyle (ısınma 92 ms, GPU'da 2,67 sn). IS-Net hızlı
