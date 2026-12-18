@@ -83,7 +83,15 @@ export function splatFalloff(rNorm: number): number {
  */
 export const SPLAT_MIN_SCREEN_RADIUS = 0.75;
 
+import { VIDEO_SPLAT_GLSL } from './sourceColor.ts';
+
 export interface SplatMaterialUniforms {
+  uImageTexture: { value: THREE.Texture | null };
+  uHasImage: { value: number };
+  uDecodeVideo: { value: number };
+  uVideoGrid: { value: number };
+  uObjectSeparation: { value: number };
+  uVideoRayDistance: { value: number };
   /** D.1 gSplatA — xyz + opaklık. Değerini ENGINE yazar. */
   uSplatA: { value: THREE.Texture | null };
   /** D.1 gSplatB — normal.xyz + ölçek. Değerini ENGINE yazar. */
@@ -137,6 +145,7 @@ export const SPLAT_PARAMS: ParamDef[] = [
 const SPLAT_VERTEX = /* glsl */ `
   precision highp float;
 
+  ${VIDEO_SPLAT_GLSL}
   uniform sampler2D uSplatA;
   uniform sampler2D uSplatB;
   uniform sampler2D uSplatC;
@@ -176,8 +185,13 @@ const SPLAT_VERTEX = /* glsl */ `
     vec2 uv = splatUv(aSplatIndex);
     vec4 A = texture2D(uSplatA, uv);
     vec4 B = texture2D(uSplatB, uv);
-    vColor = texture2D(uSplatC, uv);
     vOpacity = A.w;
+    if (uVideoGrid > 0.0) {
+      vColor = videoSplat(aSplatIndex, A, vOpacity);
+      if (vOpacity <= 0.0) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+    } else {
+      vColor = texture2D(uSplatC, uv);
+    }
 
     vec3 nW = normalize(B.xyz);
     vNormalW = nW;
@@ -322,6 +336,12 @@ const SPLAT_FRAGMENT = /* glsl */ `
 export function createSplatMaterial(): SplatMaterial {
   const material = new THREE.ShaderMaterial({
     uniforms: {
+      uImageTexture: { value: null },
+      uHasImage: { value: 0 },
+      uDecodeVideo: { value: 0 },
+      uVideoGrid: { value: 0 },
+      uObjectSeparation: { value: 0 },
+      uVideoRayDistance: { value: 0 },
       uSplatA: { value: null },
       uSplatB: { value: null },
       uSplatC: { value: null },

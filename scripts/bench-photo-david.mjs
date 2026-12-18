@@ -40,7 +40,7 @@ try {
     }, `data:image/jpeg;base64,${bytes.toString('base64')}`);
     writeFileSync(opt('--fixture-out', join(tmpdir(), 'spatial-photo-12mp.jpg')), Buffer.from(data, 'base64'));
   } else for (const pass of ['cold', 'warm']) {
-    const page = pass === 'cold' ? ctx.pages()[0] : await ctx.newPage();
+    const page = ctx.pages()[0];
     page.setDefaultTimeout(timeout);
     const network = [], requests = new Map(), errors = [], frames = [];
     page.on('pageerror', e => errors.push({ type: 'pageerror', text: e.message }));
@@ -137,8 +137,12 @@ try {
     row.cacheKeysAfterWait = JSON.parse(previous);
     row.cacheWaitLimitation = 'Stable atomic cache keys observed for three seconds; no application pending-put counter is exposed.';
     writeFileSync(`${stem}.json`, JSON.stringify(rows, null, 2));
-    await page.close();
     if (failure || result.report?.status !== 'ready') throw Error('Photo benchmark failed; preserved JSON contains evidence');
+    // Closing the last tab exits persistent Chrome. Keep a fresh document for the warm run.
+    if (pass === 'cold') {
+      await ctx.newPage();
+      await page.close();
+    }
   }
 } finally {
   await ctx?.close(); await server?.close();

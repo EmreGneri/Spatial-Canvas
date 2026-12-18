@@ -51,7 +51,7 @@ Object.assign(engine, {
   layerTexture: null, layerInput: null, homeTexture: createHomeTexture(),
   videoTexture: { image: { videoWidth: width, videoHeight: height } },
   camera: { fov: 60, aspect: 1.5 }, dynamicHome: true, seeded: false,
-  renderModeName: 'points', gaussianSource: 'point-cloud',
+  objectSeparation: true, renderModeName: 'points', gaussianSource: 'point-cloud',
   simulation: { seedFrom() {} }, renderModes: new Map(),
   pointsMaterial: createPointCloudMaterial(), viewportPx: new Vector2(640, 420),
   currentDpr: 1, initialDpr: 1,
@@ -59,8 +59,11 @@ Object.assign(engine, {
 engine.setDepth(depth, width, height, mask, width, height);
 const positions = engine.homeTexture.image.data;
 const expectedEngine = sampleVolumePositions(depth, width, height,
-  { ...options, gridSize: POSITION_TEXTURE_SIZE });
-assert.deepEqual(positions, expectedEngine, 'Engine wires source aspect and the shared ROI into video geometry');
+  { ...options, gridSize: POSITION_TEXTURE_SIZE, localEdgeFill: true });
+// Avoid formatting a million floats on failure. Report the first differing component.
+assert.equal(positions.length, expectedEngine.length);
+const mismatch = positions.findIndex((value, i) => !Object.is(value, expectedEngine[i]));
+assert.equal(mismatch, -1, `Engine ROI mismatch at ${mismatch}: ${positions[mismatch]} vs ${expectedEngine[mismatch]}`);
 
 if (process.argv[2]) {
   const reference = await import(pathToFileURL(process.argv[2]).href);
@@ -119,15 +122,21 @@ for (let i = 0; i < width * height; i++) {
   rgba.set([rgb[i * 3] * 255, rgb[i * 3 + 1] * 255, rgb[i * 3 + 2] * 255, 255], i * 4);
 }
 engine.setDepth(depth, width, height, mask, width, height, { data: rgba, width, height });
-const croppedRed = engine.imageColorTexture.image.data[0];
+const paired = engine.imageColorTexture;
+const firstRed = () => {
+  const x = engine.pointsMaterial.uniforms.uSourceUvTransform.value.x;
+  return paired.image.data[Math.floor(x * width) * 4];
+};
+const croppedRed = firstRed();
 assert.ok(engine.videoSamplingWindow);
 engine.setLayerVisible(0, false);
 assert.equal(engine.videoSamplingWindow, null, 'paused layer toggle immediately restores source UVs');
-assert.ok(engine.imageColorTexture.image.data[0] < croppedRed - 20,
+assert.ok(firstRed() < croppedRed - 20,
   'paired cached RGB must be resampled from its source when the ROI changes');
 engine.setLayerVisible(0, true);
 assert.ok(engine.videoSamplingWindow, 'restoring layers immediately restores the reference ROI');
-assert.equal(engine.imageColorTexture.image.data[0], croppedRed);
+assert.equal(firstRed(), croppedRed);
+assert.equal(engine.imageColorTexture, paired);
 console.log('OK paused layer edits keep retained paired RGB aligned');
 
 engine.viewportPx.set(1280, 840);

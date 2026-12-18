@@ -49,6 +49,19 @@ class FakeWorker {
 }
 const frame = (v) => ({ width: 2, height: 1, data: new Uint8ClampedArray(8).fill(v) });
 {
+  const w = new FakeWorker(), client = new PersonMaskWorker(w);
+  const display = client.segment(frame(4)), depth = client.segment(frame(4));
+  assert.equal(display, depth, 'identical colour captures share in-flight inference');
+  w.answer(w.sent[0].message.id);
+  assert.equal(await client.segment(frame(4)), await depth, 'reuse the completed prediction');
+  const changed = frame(4);
+  changed.data[6]++;
+  const fresh = client.segment(changed);
+  assert.equal(w.sent.length, 2, 'even a single changed channel requires a new job');
+  w.answer(w.sent[1].message.id);
+  await fresh;
+}
+{
   const w = new FakeWorker(), client = new PersonMaskWorker(w), a = frame(1);
   const first = client.segment(a);
   assert.equal(w.sent.length, 1);
@@ -118,7 +131,8 @@ assert.match(worker, /loaded\.segment\(new ImageData\(16, 16\)\)\.close\(\);[\s\
 assert.match(worker, /let delegate: 'GPU' \| 'CPU' = model === 'selfie' \? 'CPU' : 'GPU';/, 'selfie on CPU, multiclass keeps the GPU delegate');
 assert.match(worker, /canvas: new OffscreenCanvas\(1, 1\)/, 'GPU delegate keeps its own canvas');
 assert.match(worker, /if \(invert\) for \(let i = 0; i < data\.length; i\+\+\) data\[i\] = 1 - data\[i\];/);
-assert.match(worker, /finally \{ result\.close\(\); \}/);
+assert.match(worker, /segmenter\.segment\(new ImageData.*result =>/, 'borrow the result inside the synchronous callback');
+assert.match(worker, /new Float32Array\(mask\.getAsFloat32Array\(\)\)/, 'transfer an owned copy');
 
 // 5. App wiring.
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
@@ -146,7 +160,7 @@ assert.match(body, /const releaseIsNet = \(\) => \{\s*if \(fastSettled\) return;
 assert.match(body, /if \(!fastActive \|\| video\.paused\) captureMask\(\);/, 'separation back on with the fast path running: no IS-Net download');
 // Miss counter: only a frame the Worker really received can miss its depth frame.
 assert.match(body, /if \(fastWorker && d\.colorFrame === fastSentFrame && !segmentKapaliRef\.current && !fast\) videoStats\.fastMaskMisses\+\+;/);
-assert.match(body, /if \(mask && !mask\.fast && d\.colorFrame\) \{/, 'tracker unchanged for IS-Net masks');
+assert.match(body, /if \(mask && mask\.colorFrame !== d\.colorFrame && d\.colorFrame\) \{/, 'track missed fast masks too');
 const branch = body.slice(body.indexOf('if (fast) {'), body.indexOf('const mask = segmentRef.current ? videoMask : null;'));
 assert.match(branch, /maskRevision\+\+;/, 'in-flight IS-Net job dropped');
 assert.match(branch, /colorFrame: fast\.frame, job, fast: true \};/);
@@ -155,7 +169,9 @@ assert.match(app, /onColorFrame: \(frame, mediaTime\) => \{\s*if \(yuzIzgara\) v
 assert.match(app, /if \(iptal \|\| !mask \|\| fastWorker !== worker\) return;/, 'a result from a replaced Worker or an old video is dropped');
 assert.match(app, /fastSentFrame = frame;\s*worker\.segment\(frame\)/);
 // Live mask: only while in use, separation on, and not from before a seek; off on every way out.
-assert.match(app, /if \(job && fastActive && segmentRef\.current && epoch === fastEpoch && engineRef\.current\?\.setVideoLiveMask\(mask\)\)/);
+assert.match(app, /epoch !== fastEpoch \|\| segmentKapaliRef\.current \|\|\s*\(displayAnchor && mediaTime < displayAnchor\.mediaTime\)/);
+assert.match(app, /setVideoLiveMask\(anchor,dx,dy,lost\)/);
+assert.doesNotMatch(app, /setVideoLiveMask\(mask\)/, 'never publish a delayed raw mask');
 assert.match(body, /if \(!fastActive\) engineRef\.current\?\.setVideoLiveMask\(null\);/, 'person left');
 assert.match(body, /const stopFastMask = [\s\S]*?setVideoLiveMask\(null\);/, 'Worker stopped');
 const onDiscontinuity = app.slice(app.indexOf('onDiscontinuity: (reason)'), app.indexOf('onStaleDrop'));

@@ -45,6 +45,7 @@ import { buildSilhouette, localThickness } from './silhouette.ts';
 import {
   ANATOMIC_DEPTH_RATIO,
   buildImportanceRemap,
+  referenceVideoZSpan,
   computeBodyGeometry,
   EDGE_WALL_Z,
   LOCAL_FILL_ROLL,
@@ -84,7 +85,7 @@ const DEFAULT_CURVATURE = 0.1;
 import { applyShellLayerGap, layerShellIndices, type DepthLayers } from './layers.ts';
 
 export interface ShellMeshOptions {
-  referenceVideo?: { aspect: number };
+  referenceVideo?: { aspect: number; depthRatio?: number };
   samplingWindow?: OrneklemePenceresi | null;
   layers?: DepthLayers;
   layerGap?: number;
@@ -194,7 +195,7 @@ export function buildShellMesh(
   // aynen korunur).
   const frameShortHalf = Math.min(halfW, halfH);
   const zSpan = opts.referenceVideo
-    ? (body ? Math.min(2 / 1.4, 0.42 * 2 * body.rx) : range)
+    ? referenceVideoZSpan(body, range, opts.referenceVideo.depthRatio)
     : body ? (ANATOMIC_DEPTH_RATIO * 2 * Math.min(body.rx, body.ry)) / frameShortHalf : range;
   const zUnit = zSpan / 2;
   const wallZ = EDGE_WALL_Z * zUnit;

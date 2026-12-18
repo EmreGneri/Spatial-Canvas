@@ -48,15 +48,16 @@ self.onmessage = async (event: MessageEvent<PersonMaskRequest>) => {
   }
   if (!segmenter) { reply({ type: 'error', id: message.id, message: 'segmenter not loaded' }); return; }
   try {
-    const result = segmenter.segment(new ImageData(new Uint8ClampedArray(message.data), message.width, message.height));
-    try {
+    // Borrow MediaPipe's output for this callback. Only the transferable
+    // array below needs to outlive it, so skip the result's internal clone.
+    segmenter.segment(new ImageData(new Uint8ClampedArray(message.data), message.width, message.height), result => {
       const mask = result.confidenceMasks?.[0];
       if (!mask) throw new Error('segmenter returned no confidence mask');
       const data = new Float32Array(mask.getAsFloat32Array());
       // multiclass: channel 0 is background, so person = 1 - background.
       if (invert) for (let i = 0; i < data.length; i++) data[i] = 1 - data[i];
       reply({ type: 'mask', id: message.id, width: mask.width, height: mask.height, data: data.buffer }, [data.buffer]);
-    } finally { result.close(); }
+    });
   } catch (error) {
     reply({ type: 'error', id: message.id, message: error instanceof Error ? error.message : String(error) });
   }

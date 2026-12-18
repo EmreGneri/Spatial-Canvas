@@ -42,8 +42,18 @@ export const PERSON_MASK_SETUP_TIMEOUT_MS = 60_000;
 
 type Job = { resolve: (mask: PersonMask | null) => void; reject: (error: Error) => void };
 
+// The renderer and depth driver can independently capture the same picture.
+// Never approximate equality here: a small hand may be the only change.
+function samePixels(a: ImageData, b: ImageData) {
+  if (a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length) return false;
+  const x = a.data, y = b.data;
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
+}
+
 /** One running job and one replaceable latest frame; a replaced frame resolves null. */
 export class PersonMaskWorker {
+  private latest: { frame: ImageData; result: Promise<PersonMask | null> } | null = null;
   broken: Error | null = null;
   private sequence = 0;
   private running: (Job & { id: number; timer: ReturnType<typeof setTimeout> }) | null = null;
@@ -56,13 +66,21 @@ export class PersonMaskWorker {
     worker.onerror = (event) => this.fail(new Error(event.message || 'person mask worker failed'));
   }
 
+  /** Opportunistic display updates must never replace a pending depth job. */
+  get idle() { return !this.broken && !this.running && !this.pending; }
+
   segment(frame: ImageData): Promise<PersonMask | null> {
     if (this.broken) return Promise.reject(this.broken);
-    return new Promise((resolve, reject) => {
+    // Inputs are immutable getImageData snapshots. Share both pending and
+    // finished results, retaining only the most recent request.
+    if (this.latest && samePixels(this.latest.frame, frame)) return this.latest.result;
+    const result = new Promise<PersonMask | null>((resolve, reject) => {
       if (!this.running) { this.start(frame, { resolve, reject }); return; }
       this.pending?.resolve(null);
       this.pending = { frame, resolve, reject };
     });
+    this.latest = { frame, result };
+    return result;
   }
 
   private start(frame: ImageData, job: Job) {
@@ -91,6 +109,7 @@ export class PersonMaskWorker {
   private fail(error: Error, job = this.running) {
     if (this.running) clearTimeout(this.running.timer);
     this.broken = error;
+    this.latest = null;
     this.worker.terminate();
     job?.reject(error);
     this.pending?.reject(error);

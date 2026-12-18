@@ -29,3 +29,6 @@ const draw = app.slice(app.indexOf('function drawMaskOverlay()'), app.indexOf('a
 assert.match(draw, /maskeOverlayKaynagi\(\{ video: !!videoRef\.current, videoMask: appliedVideoMaskRef\.current,/);
 assert.match(draw, /const cap = 256;/, 'same 256 px cap');
 console.log('verify-mask-overlay OK');
+
+assert.match(apply, /d\.mediaTime >= overlayTime/, 'an older depth result cannot rewind the live preview');
+assert.match(app, /overlayTime = video\.currentTime;\s*appliedVideoMaskRef\.current = /, 'stamp the motion-corrected preview');

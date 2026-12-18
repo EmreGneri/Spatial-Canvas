@@ -55,6 +55,16 @@ export class VideoYuz {
     return s.kare === kare || performance.now() - s.an < VIDEO_YUZ_OMUR_MS ? s.rolyef : null;
   }
 
+  /**
+   * Face result for this frame (or a fresh one): the relief, null = the Worker looked and found no
+   * face, undefined = no fresh answer yet (unknown, not "no face").
+   */
+  sonuc(kare: ImageData | undefined): YuzRolyefi | null | undefined {
+    const s = this.son;
+    if (!s || (s.kare !== kare && performance.now() - s.an >= VIDEO_YUZ_OMUR_MS)) return undefined;
+    return s.rolyef;
+  }
+
   sifirla() { this.son = null; }
 
   kapat() {

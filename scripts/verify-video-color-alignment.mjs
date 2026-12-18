@@ -36,6 +36,7 @@ engine.dynamicHome = false;
 engine.seeded = false;
 engine.simulation = { seedFrom() {}, setHome() {} };
 engine.refreshGaussians = () => {};
+engine.objectSeparation = true;
 engine.setDepth(depth, width, height);
 
 const actual = engine.homeTexture.image.data;
@@ -69,6 +70,29 @@ for (const [x, y] of [[0, 0], [N >> 1, N >> 1], [N - 1, N - 1]]) {
   assert.equal(actual[offset + 2], -1, 'empty reference scene keeps its distant backdrop depth');
 }
 
+// Whole-scene video uses the same UVs, without a silhouette or a faded backdrop.
+engine.objectSeparation = false;
+engine.setDepth(emptyScene, width, height);
+assert.equal(actual[3], 1);
+engine.setDepth(depth, width, height);
+for (const x of [0, 107, N >> 1, N - 1]) {
+  const i = ((N >> 1) * N + x) * 4;
+  const u = (x + 0.5) / N;
+  assert.ok(near(actual[i], (2 * u - 1) * width / height));
+  const pixel = Math.max(0, Math.min(width - 1, u * width - 0.5));
+  const relief = x => {
+    const z = 2 * depth[x] - 1;
+    return z * (1 + 0.3 * (1 - z * z));
+  };
+  const left = Math.floor(pixel);
+  assert.ok(near(actual[i + 2], relief(left) + (pixel - left) * (relief(Math.ceil(pixel)) - relief(left))));
+}
+
+const wholePositions = actual.slice();
+engine.setDepth(depth, width, height, Float32Array.from(depth, d => +(d > .5)), width, height);
+assert.equal(engine.videoSamplingWindow, null);
+assert.ok(wholePositions.every((z,i)=>z===actual[i]), 'a background mask job must not change full-scene depth or opacity');
+
 const pixels = new Uint8ClampedArray(width * height * 4);
 for (let y = 0; y < height; y++) {
   for (let x = 0; x < width; x++) {
@@ -87,8 +111,12 @@ engine.setDepth(depth, width, height, undefined, undefined, undefined,
 assert.ok(engine.imageColorTexture, 'a processed video frame needs a stable color grid');
 assert.equal(engine.pointsMaterial.uniforms.uImageTexture.value, engine.imageColorTexture,
   'the point renderer must read the color frame paired with this depth result');
+assert.equal(engine.imageColorTexture.image.width, width);
+assert.equal(engine.imageColorTexture.image.height, height);
 const colors = engine.imageColorTexture.image.data;
-assert.equal(colors[((N >> 1) * N + Math.round((80 * N) / 384)) * 4], 255, 'left video pixels remain red');
-assert.equal(colors[((N >> 1) * N + Math.round((300 * N) / 384)) * 4 + 2], 255, 'right video pixels remain blue');
+pixels.fill(0);
+assert.equal(engine.imageColorTexture.flipY, true);
+assert.equal(colors[((height >> 1) * width + Math.round((80 * width) / 384)) * 4], 255, 'left video pixels remain red');
+assert.equal(colors[((height >> 1) * width + Math.round((300 * width) / 384)) * 4 + 2], 255, 'right video pixels remain blue');
 
 console.log('OK · video depth coordinates align with raw video color UVs');

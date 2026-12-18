@@ -24,8 +24,9 @@ export function videoOcclusionMode(search: string): VideoOcclusionMode {
 const POSITION_ANCHOR = 'gl_Position = projectionMatrix * mv;';
 const COLOR_ANCHOR = 'gl_FragColor = vec4(col, alpha);';
 const DEPTH_ONLY_FRAGMENT = /* glsl */ `
+  varying float vOpacity;
   void main() {
-    if (length(gl_PointCoord - 0.5) > 0.5) discard;
+    if (vOpacity < 0.5 || length(gl_PointCoord - 0.5) > 0.5) discard;
     gl_FragColor = vec4(0.0);
   }
 `;
@@ -36,7 +37,7 @@ const DEPTH_ONLY_FRAGMENT = /* glsl */ `
  * Bias/core are defines: the shared uniform object is never extended.
  */
 export function createVideoOcclusionMaterial(
-  uniforms: Record<string, THREE.IUniform>, mode: 1 | 2, tuning: VideoOcclusionTuning,
+  uniforms: Record<string, THREE.IUniform>, mode: 1 | 2, tuning: VideoOcclusionTuning, reveal = false,
 ): THREE.ShaderMaterial {
   const source = createPointCloudMaterial();
   const { vertexShader: vs, fragmentShader: fs } = source;
@@ -47,9 +48,13 @@ export function createVideoOcclusionMaterial(
   const material = new THREE.ShaderMaterial({
     name: `video-occlusion-${mode}`,
     uniforms,
-    defines: { VIDEO_OCCLUSION_BIAS: tuning.bias.toFixed(4), VIDEO_OCCLUSION_CORE: tuning.core.toFixed(4) },
+    defines: { VIDEO_OCCLUSION_BIAS: tuning.bias.toFixed(4), VIDEO_OCCLUSION_CORE: tuning.core.toFixed(4),
+      REVEAL_SURFACE: reveal ? 1 : 0 },
     vertexShader: vs.replace(POSITION_ANCHOR,
-      `gl_PointSize *= VIDEO_OCCLUSION_CORE;\n    mv.z -= VIDEO_OCCLUSION_BIAS;\n    ${POSITION_ANCHOR}`),
+      `mv.xy *= 1.0 + VIDEO_OCCLUSION_BIAS / max(-mv.z, 0.001);
+       gl_PointSize *= VIDEO_OCCLUSION_CORE;
+       mv.z -= VIDEO_OCCLUSION_BIAS;
+       ${POSITION_ANCHOR}`),
     fragmentShader: mode === 1 ? DEPTH_ONLY_FRAGMENT : fs.replace(COLOR_ANCHOR, 'gl_FragColor = vec4(col, 1.0);'),
     transparent: false, // opaque list: drawn before the transparent additive cloud
     depthWrite: true,

@@ -93,6 +93,8 @@ export function createHomeTexture(): THREE.DataTexture {
 }
 
 export interface PositionFillOptions {
+  /** Half-resolution video splats never upload a particle home texture. */
+  videoSplatTarget?: Float32Array;
   layers?: import('./reconstruction/layers.ts').DepthLayers;
   layerGap?: number;
   /** Calibrated photo surface, already cropped and fitted with one similarity transform. */
@@ -112,8 +114,8 @@ export interface PositionFillOptions {
    */
   importanceSampling?: boolean;
   /** Preserve video UVs and depth regardless of segmentation mask. */
-  fullFrame?: { cameraDistance: number; aspect?: number };
-  referenceVideo?: { aspect: number };
+  fullFrame?: { cameraDistance: number; aspect?: number; projectInShader?: boolean };
+  referenceVideo?: { aspect: number; depthRatio?: number };
   samplingWindow?: OrneklemePenceresi | null;
   /** Video-only disparity edge cleanup, 0 (off) through 4. */
   videoEdgeCleanup?: number;
@@ -153,8 +155,8 @@ export function fillPositionsFromDepth(
   depthHeight: number,
   opts: PositionFillOptions = {},
 ) {
-  const n = POSITION_TEXTURE_SIZE;
-  const data = tex.image.data as Float32Array;
+  const n = opts.videoSplatTarget ? POSITION_TEXTURE_SIZE / 2 : POSITION_TEXTURE_SIZE;
+  const data = opts.videoSplatTarget ?? tex.image.data as Float32Array;
   const blend = opts.blend ?? 1;
   const xyz = opts.metricProjection && !opts.fullFrame
     ? sampleMetricPhotoPositions(opts.metricProjection, n)
@@ -202,7 +204,7 @@ export function fillPositionsFromDepth(
       data[o + 3] = xyz[k + 3];
     }
   }
-  tex.needsUpdate = true;
+  if (!opts.videoSplatTarget) tex.needsUpdate = true;
 }
 
 /**
@@ -225,6 +227,8 @@ export function createImageColorTexture(): THREE.DataTexture {
   tex.needsUpdate = true;
   return tex;
 }
+
+const videoColorGrids = new WeakMap<THREE.DataTexture, Float32Array>();
 
 export interface ImageColorFillOptions {
   samplingWindow?: OrneklemePenceresi | null;
@@ -270,7 +274,10 @@ export function fillImageColorTexture(
     foregroundColorIsolation: opts.foregroundColorIsolation,
     foregroundColorMask: opts.foregroundColorMask,
   };
-  const grid = sampleImageGrid(rgb, imgWidth, imgHeight, depth, depthWidth, depthHeight, sampleOpts);
+  // Reuse the 3 MiB sampling grid for each video texture.
+  const scratch = opts.skipAo ? videoColorGrids.get(tex) : undefined;
+  const grid = sampleImageGrid(rgb, imgWidth, imgHeight, depth, depthWidth, depthHeight, sampleOpts, scratch);
+  if (opts.skipAo && scratch !== grid) videoColorGrids.set(tex, grid);
   // ALPHA = bakılı oklüzyon (Gün C): aynı remap, aynı hizalama. Render
   // shader'ları .a'yı AO çarpanı olarak tüketir (uAoStrength); ek texture yok.
   const ao = opts.skipAo ? null : sampleAoGrid(depth, depthWidth, depthHeight, sampleOpts);

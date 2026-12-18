@@ -59,6 +59,15 @@ export function faceHeightFraction(points: readonly { y: number }[]): number {
   return points.length ? Math.max(0, hi - lo) : 0;
 }
 
+/**
+ * Face height from a face-relief weight map (yuzRolyef.ts: 1 inside the face oval): rows with
+ * weight ≥ 0.5, as a fraction of the grid height. Video gets no landmarks from its face Worker,
+ * only this map; the oval spans the same forehead-to-chin extent as the landmarks.
+ */
+export function faceHeightFromWeight(weight: Float32Array, width: number, height: number): number {
+  return maskHeightFraction(weight, width, height);
+}
+
 type Source = HTMLCanvasElement | HTMLImageElement;
 type CategoryMask = { data: Float32Array; width: number; height: number };
 const sourceSize = (s: Source) => s instanceof HTMLImageElement

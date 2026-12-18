@@ -135,6 +135,7 @@ export function fillGaussiansFromPointCloud(
   home: Float32Array,
   colorData: Uint8Array | null,
   grid = POSITION_TEXTURE_SIZE,
+  video = false,
 ): number {
   const A = tex.a.image.data as Float32Array;
   const B = tex.b.image.data as Float32Array;
@@ -142,6 +143,10 @@ export function fillGaussiansFromPointCloud(
   const n = grid * grid;
   // Konum + normal + ölçek: saf modülde (Node'dan ölçülebilsin — verify-splat-yan).
   splatGeometrisiTuret(home, grid, A, B);
+  if (video) {
+    tex.a.needsUpdate = tex.b.needsUpdate = true;
+    return n;
+  }
 
   for (let j = 0; j < grid; j++) {
     for (let i = 0; i < grid; i++) {

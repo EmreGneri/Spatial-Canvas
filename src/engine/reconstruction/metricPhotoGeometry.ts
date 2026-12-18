@@ -82,16 +82,20 @@ export interface MetricPhotoProjection {
 /** Sample the photographed surface without the isolated subject's backing or opacity. */
 export function createFullPhotoProjection(
   depth: Float32Array, width: number, height: number, worldHeight: number, depthRange: number,
+  aspect = width / height, cameraDistance?: number,
 ): MetricPhotoProjection {
-  const worldWidth = worldHeight * width / height;
+  const worldWidth = worldHeight * aspect;
   return {
     center: [0, 0, 0],
     scale: 1,
     project(u, v, output, offset) {
       const d = sampleBilinear(depth, width, height, u * width - .5, v * height - .5);
-      output[offset] = (u - .5) * worldWidth;
-      output[offset + 1] = (.5 - v) * worldHeight;
-      output[offset + 2] = Math.max(-1, Math.min(1, (d - .5) * depthRange));
+      const z = Math.max(-1, Math.min(1, (d - .5) * depthRange));
+      // Shell materials have no point shader to apply the reference ray.
+      const ray = cameraDistance ? 1 - z / cameraDistance : 1;
+      output[offset] = (u - .5) * worldWidth * ray;
+      output[offset + 1] = (.5 - v) * worldHeight * ray;
+      output[offset + 2] = z;
       output[offset + 3] = 1;
     },
   };

@@ -1,6 +1,6 @@
 import { POSITION_TEXTURE_SIZE } from '../engine/buffers';
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL } from './sourceColor.ts';
+import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL } from './sourceColor.ts';
 import { POINTS_DEPTH_RANGE } from '../engine/buffers';
 import type { ParamDef } from '../engine/params';
 
@@ -232,6 +232,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uCharRandom;
   uniform sampler2D uImageTexture;
   ${SOURCE_COLOR_GLSL}
+  ${LIVE_MASK_GLSL}
   uniform float uHasImage;
   uniform float uObjectSeparation;
   uniform float uVideoFootprint;
@@ -281,7 +282,7 @@ const FRAGMENT = /* glsl */ `
     // fragment'i atmaz — dolgu varsa hücre yine boyanmalı; yalnızca ikisi de
     // yoksa atılır. Opaklık (Tur 11): ön plan 1.0, arka plan noktaları 0.4 —
     // iki katman tek buffer'da, tek draw call.
-    float alpha = (glyph + uBgOpacity * (1.0 - glyph)) * vOpacity;
+    float alpha = (glyph + uBgOpacity * (1.0 - glyph)) * presentedOpacity(vUv, vOpacity, 0.2);
     if (alpha < 0.001) discard;
 
     // Renk (Tur 12 — şikayet 3): uUseTextureColor AÇIK ve doku varsa karakter

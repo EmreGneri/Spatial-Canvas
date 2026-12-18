@@ -73,6 +73,42 @@ for (const mode of [1, 2]) {
   assert.equal(on.points.children[0].visible, false);
 }
 
+for (const video of [true, false]) {
+  const scene = makeEngine(0, 'point-cloud');
+  scene.objectSeparation = false;
+  scene.camera = new THREE.PerspectiveCamera();
+  scene.camera.position.z = 3.5;
+  if (!video) { scene.videoTexture = null; scene.photoData = new Float32Array(3); }
+  scene.syncVideoOcclusion();
+  assert.equal(scene.points.children.length, 0);
+  scene.camera.position.x = 0.6;
+  scene.portraitDelta = new THREE.DataTexture();
+  scene.pointsMaterial.uniforms.uHasImage.value = 1;
+  scene.pointsMaterial.uniforms.uUseTextureColor.value = 1;
+  scene.pointsMaterial.uniforms[video ? 'uVideoRayDistance' : 'uPhotoRayDistance'].value = 3.5;
+  scene.syncVideoOcclusion();
+  assert.equal(scene.occlusion.points.visible, true);
+  assert.equal(scene.revealSurface.visible, true);
+  assert.equal(!!scene.photoSurface?.visible, !video);
+  assert.equal(scene.pointsMaterial.uniforms.uPortraitWeight.value,video ? 0 : 1);
+  assert.equal(scene.pointsMaterial.uniforms.uPortraitDelta.value,video ? null : scene.portraitDelta);
+  assert.equal(scene.revealSurface.material.depthFunc, THREE.EqualDepth);
+  assert.equal(scene.revealSurface.material.depthWrite, false);
+  assert.equal(scene.revealSurface.material.uniforms, scene.pointsMaterial.uniforms);
+  scene.camera.position.x = 0;
+  scene.syncVideoOcclusion();
+  assert.equal(scene.occlusion.points.visible, false);
+  assert.equal(scene.revealSurface.visible, false);
+  assert.equal(!!scene.photoSurface?.visible, false);
+  assert.equal(scene.pointsMaterial.uniforms.uPortraitWeight.value,0);
+  let released = false;
+  scene.portraitDelta.addEventListener('dispose',()=>{released=true;});
+  scene.setShellGeometry=()=>{};
+  scene.pushSharedUniformsAll=()=>{};
+  scene.releasePhoto();
+  assert.ok(released && !scene.portraitDelta);
+}
+
 // Other draw modes and layer edits do not honour it (and say so once).
 const infos = [];
 const info = console.info; console.info = (m) => infos.push(m);

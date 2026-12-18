@@ -211,9 +211,10 @@ export interface VolumeSampleOptions {
   importanceSampling?: boolean;
   /** A video is a complete scene; its mask affects opacity but never geometry. */
   /** `aspect`: kaynak video en-boyu (derinlik ızgarasınınki değil). */
-  fullFrame?: { cameraDistance: number; aspect?: number };
+  fullFrame?: { cameraDistance: number; aspect?: number; projectInShader?: boolean };
   /** Reference anatomical video path; photo behaviour is unchanged. */
-  referenceVideo?: { aspect: number };
+  /** depthRatio: zSpan = ratio · 2 · rx (default VIDEO_DEPTH_RATIO, the reference value). */
+  referenceVideo?: { aspect: number; depthRatio?: number };
   samplingWindow?: OrneklemePenceresi | null;
   /** Video-only edge cleanup strength (0 = off, 1..4 = 1..2 source pixels). */
   videoEdgeCleanup?: number;
@@ -297,7 +298,7 @@ export function sampleVolumePositions(
             : sampleBilinear(depth, depthWidth, depthHeight, x, y)) - 0.5) * range));
         // Perspective division uses cameraDistance - z. Undo it here so the
         // original video frame stays aligned from the reference camera.
-        const xyScale = (cameraDistance - z) / cameraDistance;
+        const xyScale = opts.fullFrame.projectInShader ? 1 : (cameraDistance - z) / cameraDistance;
         out[offset] = (u - 0.5) * 2 * frameHalfW * xyScale;
         out[offset + 1] = (v - 0.5) * 2 * halfH * xyScale;
         out[offset + 2] = z;
@@ -370,7 +371,7 @@ export function sampleVolumePositions(
   // ANATOMIC_DEPTH_RATIO'ya dokunulmaz — düzeltilen şey anatomi değil, kadraj
   // yönünün derinliğe sızmasıdır (yön bir sahne özelliği değildir).
   const zSpan = opts.referenceVideo
-    ? referenceVideoZSpan(body, range)
+    ? referenceVideoZSpan(body, range, opts.referenceVideo.depthRatio)
     : zSpanFromBody(body, depthWidth, depthHeight, halfH, range);
   const zUnit = zSpan / 2;
   // KONTUR DERİNLİK KENARI (fotoğraf; MoGe yolunun KENAR_RTOL ayıklamasının eşdeğeri):
@@ -585,10 +586,11 @@ export function sampleImageGrid(
   depthW: number,
   depthH: number,
   opts: ImageSampleOptions = {},
+  scratch?: Float32Array,
 ): Float32Array {
   const grid = opts.gridSize ?? VOLUME_GRID_SIZE;
   const n = grid * grid;
-  const out = new Float32Array(n * 3);
+  const out = scratch?.length === n * 3 ? scratch : new Float32Array(n * 3);
   const remap =
     opts.importanceSampling !== true
       ? null
@@ -821,17 +823,25 @@ export function zSpanFromBody(
 }
 
 /** Reference video z span (personal-video-parity.md); one rule for the sampler and the face relief unit. */
-function referenceVideoZSpan(body: BodyGeometry | null, range: number): number {
-  return body ? Math.min(2 / 1.4, 0.42 * 2 * body.rx) : range;
+/** Reference video depth ratio (personal-video-parity.md). */
+export const VIDEO_DEPTH_RATIO = 0.42;
+/**
+ * Video frames classified 'vücut' (ui/category.ts): the reference ratio over the full mask width
+ * (arms, instrument) left the torso a thin slab (0.18–0.26 torso depth/width, portraits 0.43);
+ * the photo path's anatomical ratio. Measured: CHANGELOG 2026-11-17.
+ */
+export const VIDEO_BODY_DEPTH_RATIO = ANATOMIC_DEPTH_RATIO;
+export function referenceVideoZSpan(body: BodyGeometry | null, range: number, ratio = VIDEO_DEPTH_RATIO): number {
+  return body ? Math.min(2 / 1.4, ratio * 2 * body.rx) : range;
 }
 
 /** zSpan the sampler will use for a video frame (same silhouette, same body rule). */
 export function videoZSpan(
   depth: Float32Array, depthWidth: number, depthHeight: number, foregroundMask: Float32Array | null,
-  halfH: number, range: number, aspect: number,
+  halfH: number, range: number, aspect: number, ratio?: number,
 ): number {
   const { alpha } = buildSilhouette(depth, depthWidth, depthHeight, foregroundMask);
-  return referenceVideoZSpan(computeReferenceVideoBody(alpha, depthWidth, depthHeight, halfH, aspect), range);
+  return referenceVideoZSpan(computeReferenceVideoBody(alpha, depthWidth, depthHeight, halfH, aspect), range, ratio);
 }
 
 /** Derinlik + maske için sampler'ın kullanacağı zSpan (siluet aynı yoldan kurulur). */

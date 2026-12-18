@@ -41,6 +41,29 @@ performance.now = () => simdi;
   assert.equal(y.al(a, 6, 4), null, 'seek/cut drops the kept relief');
 }
 {
+  // sonuc(): the category reads it; "no answer yet" must stay unknown, not "no face".
+  const isci = sahte(), y = new VideoYuz(isci);
+  const a = kare(1), b = kare(2);
+  assert.equal(y.sonuc(a), undefined, 'no reply yet: unknown');
+  y.iste(a, 6, 4, 1, true);
+  isci.onmessage({ data: { tip: 'rolyef', id: isci.gonderilen[0].id, rolyef: null } });
+  assert.equal(y.sonuc(a), null, 'Worker looked, no face');
+  const r = rolyef(24);
+  y.iste(b, 6, 4, 1, true);
+  isci.onmessage({ data: { tip: 'rolyef', id: isci.gonderilen[1].id, rolyef: r } });
+  assert.equal(y.sonuc(b), r, 'face found');
+  simdi += VIDEO_YUZ_OMUR_MS + 1;
+  assert.equal(y.sonuc(a), undefined, 'stale answer for another frame: unknown');
+  assert.equal(y.sonuc(b), r, 'its own frame keeps its answer');
+}
+{
+  const { faceHeightFromWeight } = await import('../src/ui/category.ts');
+  const w = new Float32Array(10 * 20);
+  for (let y = 4; y < 9; y++) for (let x = 3; x < 6; x++) w[y * 10 + x] = 1;
+  w[9 * 10 + 4] = 0.3; // soft falloff below 0.5 is not face
+  assert.equal(faceHeightFromWeight(w, 10, 20), 5 / 20, 'face height = oval rows / grid height');
+}
+{
   const isci = sahte(), y = new VideoYuz(isci);
   y.iste(kare(1), 6, 4, 1, true);
   isci.onmessage({ data: { tip: 'hata', id: isci.gonderilen[0].id, mesaj: 'x' } });
@@ -55,4 +78,11 @@ assert.match(app, /setYuzRolyefi\(videoYuz\?\.al\(d\.colorFrame, d\.width, d\.he
 assert.match(app, /get\('videoYuz'\) !== '0'/, '?videoYuz=0 restores plain model depth');
 const engine = readFileSync(new URL('../src/engine/Engine.ts', import.meta.url), 'utf8');
 assert.match(engine, /if \(rolyefler\.length && !metricProjection\) \{/, 'engine applies the relief on video too');
+// Body depth ratio: reset per video, switched only after two agreeing person categories.
+const has = (src, text, msg) => assert.ok(src.replace(/\r\n/g, '\n').includes(text), msg);
+has(app, "let govdeAday: 'govde' | 'portre' | null = null, govdeAdaySayi = 0;\n    engineRef.current?.setVideoDerinlikOrani(undefined);", 'each video starts at the reference ratio');
+has(app, "if (govdeAdaySayi >= 2) engineRef.current?.setVideoDerinlikOrani(aday === 'govde' ? VIDEO_BODY_DEPTH_RATIO : undefined);", 'two agreeing votes switch the ratio');
+has(engine, 'referenceVideo: this.videoTexture ? { aspect: sourceAspect, depthRatio: this.videoDerinlikOrani }', 'points use the ratio');
+has(engine, 'referenceVideo: { aspect: sourceAspect, depthRatio: this.videoDerinlikOrani }', 'shell mesh uses the ratio');
+has(engine, 'sourceAspect, this.videoDerinlikOrani) }', 'face relief unit uses the same ratio');
 console.log('OK video face relief: worker client, stand-in window, failure, App/Engine wiring');

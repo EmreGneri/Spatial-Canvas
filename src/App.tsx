@@ -1,3 +1,4 @@
+import { createDepthFilter } from './engine/vision/depthFilter';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { yuzNoktalari } from './engine/vision/yuzTespit';
 import { videoYuzYukle, type VideoYuz } from './engine/vision/videoYuz';
@@ -10,6 +11,7 @@ import { waitForPhotoPresentation } from './engine/photoPresentation';
 import { segmentForeground, preloadPhotoMaskBytes } from './engine/reconstruction/segmentation';
 import { resampleBilinear } from './engine/reconstruction/silhouette';
 import { captureLiveMask, estimateMaskShift, shiftLiveMask } from './engine/vision/liveMask';
+import { createPresentedMaskTracker, type MaskAnchor } from './engine/vision/presentedMask';
 import { fastMaskModel, loadPersonMaskWorker, type PersonMask, type PersonMaskWorker } from './engine/vision/personMask';
 import { liveInterpolationEnabled, shouldPresentLiveDepth } from './engine/vision/liveDepthFlow';
 import { estimatePreparationSeconds, prepareVideoDepth, videoPreparationPolicy, type VideoDepthHandle, type VideoDepthProgress, type VideoMaskCapture } from './engine/vision/videoPrecompute';
@@ -40,7 +42,8 @@ import { kaynakBelirle } from './ui/presetOnizleme';
 import { soganAcilisGerekliMi, sunumAcikMi } from './ui/sunumModu';
 import { applyRenderState, serializeRenderState } from './shaders/renderPreset';
 import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
-import { categorySignals, classifyCategory, faceHeightFraction, headCropFaceHeight, type CategoryInput } from './ui/category';
+import { VIDEO_BODY_DEPTH_RATIO } from './engine/reconstruction/sampler';
+import { categorySignals, classifyCategory, faceHeightFraction, faceHeightFromWeight, headCropFaceHeight, maskHeightFraction, type CategoryInput } from './ui/category';
 import { useDarEkran } from './ui/useDarEkran';
 import { ACILIS_BOY, ACILIS_EN, ACILIS_NOTU, acilisDerinligi, BINALAR, GOK, KURE, UFUK_Y, ZEMIN } from './ui/acilisSahnesi';
 import { indirmeDinle, indirmeSifirla } from './indirmeIlerleme';
@@ -695,8 +698,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               maskLoadedRef.current = true;
               say(`nesne ayırma (${seg.model === 'birefnet' ? 'BiRefNet' : 'IS-Net'})  ${Math.round(performance.now() - t2)} ms  (${maskW}x${maskH})`);
             }
-            updateSegment(karar.ayirmaAcik);
-            engineRef.current!.setObjectSeparation(karar.ayirmaAcik);
+            // Keep the mask for edge refinement and manual isolation. A valid
+            // subject must never replace the rest of the uploaded scene.
+            updateSegment(false);
+            engineRef.current!.setObjectSeparation(false);
           } catch (err) {
             if (!isCurrent()) throw new Error('Photo source changed');
             say(`nesne ayırma atlandı (${err instanceof Error ? err.message : String(err)}); maske olmadan devam`);
@@ -1053,11 +1058,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     let fastSentFrame: ImageData | null = null;
     // A Worker result from before a seek must not reach the shader.
     let fastEpoch = 0;
+    let overlayTime = -Infinity;
+    let displayAnchor: (MaskAnchor & {job?: VideoMaskJob}) | null = null;
     // IS-Net waits for the fast path's first verdict (isNetErtelensinMi).
     let fastSettled = !fastModel;
     let fastBudgetFrom: number | null = null;
     const stopFastMask = (err: unknown) => {
       fastWorker = null;
+      displayAnchor = null;
       fastActive = false;
       fastReady = null;
       if (videoMask?.fast) videoMask = null;
@@ -1083,6 +1091,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     // The mask only sets particle opacity. Re-applying the last depth lets a
     // mask that arrives while the video is paused take effect immediately.
     let lastCategoryAt = -Infinity;
+    // Gövde derinliği: kategori 'vücut' ise video daha derin oran kullanır. Karar ancak iki ardışık
+    // sınıflandırma (≈5 sn arayla) aynı kişi türünü verince değişir; kişisiz/bilinmeyen sonuç kararı korur.
+    let govdeAday: 'govde' | 'portre' | null = null, govdeAdaySayi = 0;
+    engineRef.current?.setVideoDerinlikOrani(undefined);
     let videoYuz: VideoYuz | null = null;
     let yuzIzgara: [number, number] | null = null;
     const yuzOtomatik = new URLSearchParams(location.search).get('yuz') === null;
@@ -1092,7 +1104,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // Duraklatılmış karede canlı 378 sonucu hazır kareyi bilerek geçer (aynı medya zamanı).
       if (!fromCache && !video.paused && preparedVideoUsableRef.current && preparedFrameTimeRef.current >= d.mediaTime) return;
       // Referans yol gibi kurulu maske her karede (kaydırma koluyla izlenerek) kullanılır.
-      const mask = segmentRef.current ? (d.flowMask ?? videoMask ?? pausedPreparedMask(d.mediaTime)) : null;
+      const matched = !maskLost || videoMask?.colorFrame === d.colorFrame ? videoMask : null;
+      const mask = segmentRef.current ? (d.flowMask ?? matched ?? pausedPreparedMask(d.mediaTime)) : null;
       // Face relief on the frame this depth came from, as in the photo path (shape from the face mesh,
       // position from the model). No colour frame or no face: plain model depth.
       // Face relief on the frame this depth came from, as in the photo path (shape from the face mesh,
@@ -1101,9 +1114,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       engineRef.current?.setYuzRolyefi(videoYuz?.al(d.colorFrame, d.width, d.height) ?? null);
       engineRef.current?.setDepth(d.data, d.width, d.height,
         mask?.data, mask?.width, mask?.height, d.colorFrame, d.flowConfidence);
-      appliedVideoMaskRef.current = mask ?? null;
-      // Overlay off: nothing else. On: redraw only when the applied array changed (new or moved mask).
-      if (maskOverlayOnRef.current && (mask?.data ?? null) !== drawnOverlayMaskRef.current) drawMaskOverlay();
+      // Late depth results must not rewind a motion-aligned preview.
+      if (!maskOverlayOnRef.current || video.paused || !segmentRef.current || d.mediaTime >= overlayTime) {
+        appliedVideoMaskRef.current = mask ?? null;
+        if (maskOverlayOnRef.current && (mask?.data ?? null) !== drawnOverlayMaskRef.current) drawMaskOverlay();
+      }
       if (mask && mask === videoMask && videoMask.job && videoMask.job.appliedAt === null) videoMask.job.appliedAt = performance.now();
       statsFrames++; totalFrames++;
       const statsNow = performance.now();
@@ -1124,9 +1139,24 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           for (const value of categoryMask.data) if (value >= 0.5) count++;
           const coverage = count / categoryMask.data.length;
           const main = maskeTekParcaOrani(categoryMask.data, categoryMask.width, categoryMask.height);
-          signals = { maskCoverage: coverage, maskMainComponent: main, maskAccepted: maskeKarari(coverage, main).tip === 'kullan' };
+          const accepted = maskeKarari(coverage, main).tip === 'kullan';
+          signals = { maskCoverage: coverage, maskMainComponent: main, maskAccepted: accepted,
+            ...(accepted ? { subjectHeight: maskHeightFraction(categoryMask.data, categoryMask.width, categoryMask.height) } : {}) };
         }
-        console.info('[category:video]', classifyCategory({ ...signals, frame: d.colorFrame }));
+        // Face from the face-relief Worker (no extra model): its map gives the face height; null = no face.
+        const yuz = videoYuz?.sonuc(d.colorFrame);
+        if (yuz !== undefined) {
+          signals.faceDetected = yuz !== null;
+          if (yuz && yuz.agirlik.length === d.width * d.height) signals.faceHeight = faceHeightFromWeight(yuz.agirlik, d.width, d.height);
+        }
+        const kategoriSonuc = classifyCategory({ ...signals, frame: d.colorFrame });
+        console.info('[category:video]', kategoriSonuc);
+        const aday = kategoriSonuc.kategori === 'vücut' ? 'govde' : kategoriSonuc.kategori === 'portre/selfie' ? 'portre' : null;
+        if (aday) {
+          govdeAdaySayi = aday === govdeAday ? govdeAdaySayi + 1 : 1;
+          govdeAday = aday;
+          if (govdeAdaySayi >= 2) engineRef.current?.setVideoDerinlikOrani(aday === 'govde' ? VIDEO_BODY_DEPTH_RATIO : undefined);
+        }
       }
     };
     videoDepthRefreshRef.current = () => {
@@ -1143,6 +1173,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // karelerin yakalanmış renk ızgarası bırakılır; zaten boşsa çağrı bedava).
       engineRef.current?.clearVideoFrameColor();
       preparedMask = frame.flowMask ? { ...frame.flowMask, mediaTime: frame.mediaTime } : null;
+      if (preparedMask) engineRef.current?.setVideoLiveMask(null);
       lastDepth = frame;
       preparedFrameTimeRef.current = frame.mediaTime;
       applyDepth(frame, true);
@@ -1151,6 +1182,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       if (requestedRevision === segmentRevisionRef.current) return;
       requestedRevision = segmentRevisionRef.current;
       maskRevision++;
+      overlayTime = -Infinity;
+      fastEpoch++;
+      fastReady = null;
+      displayAnchor = null;
       if (lastDepth) lastDepth = { ...lastDepth, flowMask: undefined };
       videoMask = null;
       maskUnavailable = false;
@@ -1246,7 +1281,19 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     const isNetWaits = () => isNetErtelensinMi({ hizliYol: !!fastModel, kararVerildi: fastSettled, duraklatildi: video.paused,
       gizli: document.visibilityState === 'hidden',
       gecenMs: fastBudgetFrom === null ? 0 : performance.now() - fastBudgetFrom });
+    const ensureFastWorker = () => {
+      if (fastModel && !fastRequested && !segmentKapaliRef.current) {
+        fastRequested = true;
+        armIsNetFallback();
+        void loadPersonMaskWorker(fastModel).then((w) => { if (!iptal) fastWorker = w; })
+          .catch((err) => {
+            say(`hızlı maske yüklenemedi, IS-Net ile devam: ${err instanceof Error ? err.message : String(err)}`);
+            releaseIsNet();
+          });
+      }
+    };
     const captureMaskUnlessDeferred = () => {
+      ensureFastWorker();
       if (isNetWaits()) { armIsNetFallback(); return; }
       // Separation switched back on with the fast path running: the next depth frame brings its mask.
       if (!fastActive || video.paused) captureMask();
@@ -1306,6 +1353,65 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       let sonLog = performance.now();
       let lastPreparingInfer = -Infinity;
       let lastCutMaskReset = -Infinity;
+      let lastDisplayRequest = -Infinity;
+      let displayCostMs = 24;
+      const trackMask = createPresentedMaskTracker(video, () => {
+        if (iptal || !isCurrent() || videoRef.current !== video || !segmentRef.current ||
+            segmentKapaliRef.current || (preparedMask && preparedVideoUsableRef.current &&
+            preparedVideoRef.current?.hasFrame(video.currentTime))) return null;
+        if (displayAnchor && (!videoMask || displayAnchor.mediaTime >= videoMask.mediaTime)) return displayAnchor;
+        return videoMask ? { ...videoMask, data: videoMask.captured } : null;
+      }, (anchor,dx,dy,lost) => {
+        if (videoRef.current !== video || !isCurrent()) return;
+        if (lost) maskLost = true;
+        const used = engineRef.current?.setVideoLiveMask(anchor,dx,dy,lost);
+        if (used && anchor && maskOverlayOnRef.current) {
+          overlayTime = video.currentTime;
+          appliedVideoMaskRef.current = { width:anchor.width, height:anchor.height,
+            data: dx || dy ? shiftLiveMask(anchor,{dx,dy}) : anchor.data };
+          drawMaskOverlay();
+        }
+        if (used && anchor?.colorFrame === displayAnchor?.colorFrame && displayAnchor?.job && displayAnchor.job.appliedAt === null)
+          displayAnchor.job.appliedAt = performance.now();
+      }, (frame, mediaTime) => {
+        // A global shift cannot follow fingers, arms or a turning head.
+        // Refresh only the displayed silhouette, leaving fastReady paired
+        // with the exact frame sent to the depth model.
+        const worker = fastWorker;
+        if (!worker?.idle || video.paused || !segmentRef.current || segmentKapaliRef.current) return;
+        if (fastSettled && !fastActive && !displayAnchor) return;
+        const latest = Math.max(videoMask?.mediaTime ?? -Infinity, displayAnchor?.mediaTime ?? -Infinity);
+        // One attempt per decoded frame. Only idle workers accept display jobs.
+        const started = performance.now();
+        const interval = Math.min(60, Math.max(12, displayCostMs * 1.2));
+        if (mediaTime <= latest || started - lastDisplayRequest < interval ||
+            (mediaTime - latest) * 1000 < interval * 0.75) return;
+        lastDisplayRequest = started;
+        const epoch = fastEpoch;
+        void worker.segment(frame).then(mask => {
+          if (epoch === fastEpoch && mask) {
+            const elapsed = Math.min(100, performance.now() - started);
+            displayCostMs += (elapsed - displayCostMs) * 0.35;
+          }
+          if (!mask || iptal || !isCurrent() || worker !== fastWorker || epoch !== fastEpoch
+            || videoRef.current !== video || video.seeking || video.paused
+            || !segmentRef.current || segmentKapaliRef.current
+            || mediaTime < (videoMask?.mediaTime ?? -Infinity) || mediaTime <= (displayAnchor?.mediaTime ?? -Infinity)) return;
+          let foreground = 0;
+          for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
+          if (hizliMaskeKullan(foreground / mask.data.length, fastActive)) {
+            displayAnchor = { ...mask, colorFrame: frame, mediaTime };
+          }
+        }, err => { if (!iptal && worker === fastWorker) stopFastMask(err); });
+      }, () => {
+        // Bootstrap the first mask before the depth model has warmed up.
+        if (iptal || !isCurrent() || !fastWorker?.idle || video.paused || !segmentRef.current
+          || segmentKapaliRef.current || fastSettled || performance.now() - lastDisplayRequest < 90) return null;
+        const { w, h } = liveGrabSize(video.videoWidth, video.videoHeight);
+        return { width: w, height: h };
+      });
+      const stopTracking = engineRef.current!.followVideoMask(video,trackMask);
+      const depthFilter = createDepthFilter();
       const stopDriver = startLiveDepth(
         video,
         (d) => {
@@ -1314,15 +1420,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             stopLuminanceLoop();
             say('canlı derinlik: model devraldı (depth-anything-v2-small · fp16)');
           }
-          if (fastModel && !fastRequested && !segmentKapaliRef.current) {
-            fastRequested = true;
-            armIsNetFallback();
-            void loadPersonMaskWorker(fastModel).then((w) => { if (!iptal) fastWorker = w; })
-              .catch((err) => {
-                say(`hızlı maske yüklenemedi, IS-Net ile devam: ${err instanceof Error ? err.message : String(err)}`);
-                releaseIsNet();
-              });
-          }
+          ensureFastWorker();
           syncMaskRequest();
           const fast = fastWorker && d.colorFrame && !segmentKapaliRef.current && fastReady?.frame === d.colorFrame ? fastReady : null;
           if (fastWorker && d.colorFrame === fastSentFrame && !segmentKapaliRef.current && !fast) videoStats.fastMaskMisses++;
@@ -1351,12 +1449,12 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             }
           }
           const mask = segmentRef.current ? videoMask : null;
-          if (mask && !mask.fast && d.colorFrame) {
+          if (mask && mask.colorFrame !== d.colorFrame && d.colorFrame) {
             // Align the mask to THIS depth frame's own picture: where did the masked pixels of the
             // mask's capture frame move to? Measured from the capture frame every time, so no drift.
             const captured = { data: mask.captured, width: mask.width, height: mask.height };
             const shift = estimateMaskShift(captured, mask.colorFrame, d.colorFrame);
-            maskLost = !!shift?.lost;
+            maskLost = !shift || shift.lost;
             // Keep object identity: replacing it would invalidate an in-flight depth inference.
             if (shift && !shift.lost) mask.data = shiftLiveMask(captured, shift);
           }
@@ -1394,6 +1492,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           }
         },
         {
+          filter: depthFilter.run,
           girdiAl: () => canliGirdiBoyutu(liveQualityRef.current, video.paused),
           shouldInfer: () => {
             // A paused frame respects the selected quality, as in the reference build.
@@ -1413,6 +1512,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           forceV2: () => videoPreparingRef.current || video.paused,
           // Referans yol: maske oynarken de son işlemeye (kırpma + stretch + sobel) girer.
           maskeAl: () => segmentRef.current ? (videoMask ?? pausedPreparedMask(video.currentTime)) : null,
+          maskForFrame: frame => segmentRef.current && !segmentKapaliRef.current &&
+            fastReady?.frame === frame && fastReady.job ? fastReady.mask : null,
           flowMaskAl: () => segmentRef.current ? videoMask : null,
           onInterpolatedDepth: (d) => {
             if (iptal || !isCurrent() || videoRef.current !== video) return;
@@ -1430,12 +1531,23 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             // Flaş/hızlı pan kesme sanılabilir; maske yeniden yakalama (saniyelerce
             // GPU) kesme kaynaklıysa 10 sn'de en fazla bir kez (F13).
             const cutTooSoon = reason === 'scene-cut' && performance.now() - lastCutMaskReset < 10_000;
+            displayAnchor = null;
+            overlayTime = -Infinity;
+            lastDisplayRequest = -Infinity;
+            displayCostMs = 24;
+            fastReady = null;
+            fastEpoch++;
+            engineRef.current?.setVideoLiveMask(null);
+            preparedMask = null;
+            if (reason === 'loop' || cutTooSoon) {
+              maskRevision++;
+              videoMask = null;
+              maskLost = true;
+            }
             if (reason === 'scene-cut' && !cutTooSoon) lastCutMaskReset = performance.now();
             if (reason !== 'loop' && !cutTooSoon) {
               maskRevision++;
               videoMask = null;
-              fastEpoch++;
-              engineRef.current?.setVideoLiveMask(null);
               maskLost = false;
               maskUnavailable = false;
               maskErrors = 0;
@@ -1456,17 +1568,22 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             fastSentFrame = frame;
             worker.segment(frame).then((mask) => {
               if (iptal || !mask || fastWorker !== worker) return;
+              if (epoch !== fastEpoch || segmentKapaliRef.current ||
+                  (displayAnchor && mediaTime < displayAnchor.mediaTime)) return;
               const doneAt = performance.now();
               let foreground = 0;
-              for (const value of mask.data) if (value >= 0.5) foreground++;
+              for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
               const coverage = foreground / mask.data.length;
               const job = hizliMaskeKullan(coverage, fastActive)
                 ? logMaskJob({ reason: 'hizli', startAt, mediaTime, doneAt, appliedAt: null, coverage, separation: segmentRef.current, dropped: false })
                 : null;
               fastReady = { frame, startAt, doneAt, mask, coverage, job };
-              // In use already: the shader takes it now, the sampling window and z wait for the depth frame.
-              if (job && fastActive && segmentRef.current && epoch === fastEpoch && engineRef.current?.setVideoLiveMask(mask)) {
-                job.appliedAt = performance.now();
+              // The Worker captured an earlier frame. Only the presentation
+              // callback may publish it, after measuring current motion.
+              displayAnchor = job && segmentRef.current ? { ...mask, colorFrame: frame, mediaTime, job } : null;
+              if (!job && videoMask?.fast && mediaTime >= videoMask.mediaTime) {
+                videoMask = null;
+                engineRef.current?.setVideoLiveMask(null);
               }
             }, (err) => { if (!iptal && fastWorker === worker) stopFastMask(err); });
           },
@@ -1476,6 +1593,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             releaseIsNet();
             setLiveStats(previous => ({ ...previous, path: 'fallback' }));
             say('canlı derinlik: ardışık 3 hata; parlaklık vekiline dönüldü');
+            depthFilter.stop();
+            stopTracking();
             engineRef.current?.clearVideoFrameColor();
             liveDepthStopRef.current = null;
             if (videoRef.current === video) startLuminanceLoop(video, label);
@@ -1486,7 +1605,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         iptal = true;
         clearTimeout(budgetTimer);
         budgetStop.abort();
+        stopTracking();
         stopDriver();
+        depthFilter.stop();
       };
     });
   }
@@ -1646,7 +1767,13 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     preparedVideoStopRef.current?.refresh();
     if (next) preparedMaskRequestRef.current?.();
     say(`nesne ayırma: ${next ? 'AÇIK' : 'kapalı (tüm sahne)'}`);
-    if (!next) return;
+    if (!next) {
+      if (videoRef.current) {
+        appliedVideoMaskRef.current = null;
+        if (maskOverlayOnRef.current) drawMaskOverlay();
+      }
+      return;
+    }
     // Video: request a mask now instead of waiting for a new depth frame,
     // which never comes while paused. A stale callback ignores the call.
     videoMaskRequestRef.current?.();
@@ -1675,6 +1802,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         subjectMask: { data: seg.mask, width: seg.width, height: seg.height },
       });
       lastDepthRef.current = { data: d.data, width: d.width, height: d.height };
+      engineRef.current!.setSahneDerinligi(d.sahneDerinligi ?? null);
       engineRef.current!.setMetricPhotoGeometry(d.metricGeometry ?? null);
       if (d.subjectMask) engineRef.current!.setDepth(d.data, d.width, d.height, d.subjectMask, d.width, d.height,
         undefined, undefined, seg.confidence && resampleBilinear(seg.confidence, seg.width, seg.height, d.width, d.height));
@@ -1832,7 +1960,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // Gün 8: fotoğraf maskesi bu kaynakta geçersiz — nesne ayırma canlı
       // shader bayrağıyla birlikte kapatılır (UI "AÇIK" yalanı söylemesin).
       updateSegment(false);
-      segmentKapaliRef.current = false;
+      segmentKapaliRef.current = true;
       engineRef.current!.setObjectSeparation(false);
       engineRef.current!.setVideoSource(video);
       startVideoDepth(video, 'kamera');
@@ -2410,8 +2538,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         </>}
         {!sunum && (
           <div className={tamEkran ? 'scene-vision-controls' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}>
-              nesne ayırma: {segment ? 'AÇIK' : 'kapalı'}
+            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
+              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
+              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
             </button>
             <button
               style={toggleButton(trackerOn, '#357')}

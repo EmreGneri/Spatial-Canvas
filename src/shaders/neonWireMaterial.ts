@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL } from './sourceColor.ts';
+import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL } from './sourceColor.ts';
 import { POSITION_TEXTURE_SIZE } from '../engine/buffers';
 import type { ParamDef } from '../engine/params';
 
@@ -336,6 +336,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uColorVariance;
   uniform sampler2D uImageTexture;
   ${SOURCE_COLOR_GLSL}
+  ${LIVE_MASK_GLSL}
   uniform float uHasImage;
   uniform float uObjectSeparation;
   uniform float uVideoFootprint;
@@ -437,7 +438,7 @@ const FRAGMENT = /* glsl */ `
     float fogF = 1.0 - exp(-uFogDensity * uFogDensity * vViewDepth * vViewDepth);
     neon = mix(neon, uFogColor, fogF);
 
-    gl_FragColor = vec4(neon, shape * vOpacity);
+    gl_FragColor = vec4(neon, shape * presentedOpacity(vUv, vOpacity, 0.2));
   }
 `;
 

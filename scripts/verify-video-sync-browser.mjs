@@ -89,7 +89,30 @@ try {
       const masks = await propagateMaskInterval(frames, a, b, 16, 9);
       const cutClean = masks[1][18] === 1 && masks[1][29] === 0
         && masks[2][18] === 0 && masks[2][29] === 1;
-      const result = { sourceTimestamp: actual.mediaTime, requestedTimestamp: video.currentTime,
+      const { createPresentedMaskTracker } = await import('/src/engine/vision/presentedMask.ts');
+      const requestedTimestamp = video.currentTime;
+      await seek(0);
+      const residual = [];
+      let previous = null;
+      const track = createPresentedMaskTracker(video, time => {
+        const index = Math.round(time*10);
+        ctx.drawImage(video,0,0);
+        const x = 10+index*12;
+        const old = previous;
+        previous = {mediaTime:time,colorFrame:ctx.getImageData(0,0,160,90),width:160,height:90,
+          data:Float32Array.from({length:160*90},(_,i)=>+(i%160>=x && i%160<x+20 && (i/160|0)>=25 && (i/160|0)<60))};
+        return old && index!==4 && Math.abs(time-old.mediaTime-.1)<.002 ? old : null;
+      }, (anchor,dx,dy,lost) => {
+        if (lost) residual.push(12);
+        else if (anchor) residual.push(Math.hypot(dx*160-12,dy*90));
+      });
+      // Step the decoded source deterministically. Background Chrome windows
+      // can coalesce presentation callbacks even at half playback speed.
+      for (let i=0;i<8;i++) {
+        await seek((i+.25)/10);
+        track(i/10,i);
+      }
+      const result = { sourceTimestamp: actual.mediaTime, requestedTimestamp, residual,
         publishedTimestamp: published[0], timestampPreserved: preserved,
         disabledPublications: disabledPublications.length, disabledFallbacks: disabledFallbacks.length,
         readSettled, cutClean, frames: 8, model: 'deterministic fixture (no inference)' };
@@ -105,6 +128,7 @@ try {
   assert.equal(result.readSettled, true, JSON.stringify(result));
   assert.ok(result.disabledFallbacks > 0, JSON.stringify(result));
   assert.equal(result.cutClean, true, JSON.stringify(result));
+  assert.ok(result.residual.length===6 && result.residual.every(px=>px<=2), JSON.stringify(result));
   assert.deepEqual(errors, []);
   assert.deepEqual(blockedModels, []);
   console.log('PASS real browser video decoding, OPFS source timestamps, disable race and scene-local masks', JSON.stringify(result));

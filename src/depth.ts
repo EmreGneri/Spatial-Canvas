@@ -1549,43 +1549,47 @@ const SOFT_INTERIOR_BLUR = 3;
  * the near-tail skew gate's decision identical. A confident mask (~1 inside,
  * narrow feather) comes back unchanged.
  *
- * Cost: O(n) erosion (run distances, radius-free) + a separable radius-3 box.
- * Measured median (Node): 2.3 ms at 252x322, 5.5 ms at 518x388 — runs every
- * live frame, next to ~13.5 ms of existing post-processing and ~133 ms of
- * inference.
+ * A full horizontal run followed by a full vertical run proves the whole
+ * square is inside. Both counters advance in row order, without a transpose.
  */
 export function fillSoftMaskInterior(mask: Float32Array, w: number, h: number): Float32Array {
-  const r = SOFT_INTERIOR_RADIUS;
-  // Separable erosion of (m >= 0.5), off-image = outside. Each 1-D pass keeps
-  // the distance to the nearest outside sample on both sides (O(n), radius-free:
-  // this also runs every live frame).
-  const good = new Uint8Array(mask.length);
-  for (let i = 0; i < mask.length; i++) good[i] = mask[i] >= 0.5 ? 1 : 0;
-  const erode = (src: Uint8Array, n: number, count: number, stride: number, step: number) => {
-    const out = new Uint8Array(src.length);
-    const left = new Int32Array(n);
-    for (let line = 0; line < count; line++) {
-      const base = line * stride;
-      let last = -1; // index of the nearest outside sample so far (-1 = image edge)
-      for (let k = 0; k < n; k++) {
-        if (!src[base + k * step]) last = k;
-        left[k] = k - last;
-      }
-      let next = n; // image edge on the right
-      for (let k = n - 1; k >= 0; k--) {
-        if (!src[base + k * step]) next = k;
-        out[base + k * step] = left[k] > r && next - k > r ? 1 : 0;
-      }
+  const r = SOFT_INTERIOR_RADIUS, side = 2 * r + 1;
+  if (w < side || h < side) return mask.slice();
+  const columns = new Uint32Array(w);
+  const interior = new Uint8Array(mask.length);
+  for (let y = 0; y < h; y++) {
+    let run = 0;
+    for (let x = 0; x < w; x++) {
+      run = mask[y*w+x] >= 0.5 ? run + 1 : 0;
+      columns[x] = run >= side ? columns[x] + 1 : 0;
+      if (columns[x] >= side) interior[(y-r)*w+x-r] = 1;
     }
-    return out;
-  };
-  const rows = erode(good, w, h, w, 1);
-  const eroded = erode(rows, h, w, 1, w);
-  const interior = new Float32Array(mask.length);
-  for (let i = 0; i < mask.length; i++) interior[i] = eroded[i];
-  const soft = boxBlur(interior, w, h, SOFT_INTERIOR_BLUR);
-  for (let i = 0; i < soft.length; i++) soft[i] = Math.max(mask[i], soft[i]);
-  return soft;
+  }
+
+  // Erosion leaves a zero border wider than the blur. Sliding sums therefore
+  // need no edge replication. Keep the original float32 rounding between axes.
+  const b = SOFT_INTERIOR_BLUR, k = 2*b + 1;
+  const rows = new Float32Array(mask.length);
+  const out = mask.slice();
+  for (let y = r; y < h-r; y++) {
+    let sum = 0;
+    for (let i = y*w; i < (y+1)*w; i++) {
+      sum += interior[i];
+      if (i >= y*w+k) sum -= interior[i-k];
+      if (sum) rows[i-b] = sum/k;
+    }
+  }
+  const sums = new Float64Array(w);
+  for (let y = r; y < h-r+k-1; y++) {
+    for (let x = r-b; x < w-r+b; x++) {
+      const i = y*w+x;
+      sums[x] += rows[i];
+      if (y >= k) sums[x] -= rows[i-k*w];
+      const j = i-b*w;
+      out[j] = Math.max(mask[j], sums[x]/k);
+    }
+  }
+  return out;
 }
 
 /**
@@ -1921,7 +1925,9 @@ export function limitDepthSlope(
               pairs++;
               if (current > src[a] + maxStep && current > src[b] + maxStep) {
                 lowPairs++;
-                lowest = Math.min(lowest, src[a], src[b]);
+                // Cap only as far back as BOTH sides support. One background
+                // sample leaking through the feather must not carve a facial pit.
+                lowest = Math.min(lowest, mask ? Math.max(src[a], src[b]) : Math.min(src[a], src[b]));
               }
             }
             if (lowPairs > pairs / 2) {

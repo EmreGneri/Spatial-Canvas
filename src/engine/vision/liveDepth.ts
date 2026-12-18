@@ -1,3 +1,4 @@
+import type { createDepthFilter } from './depthFilter.ts';
 import {
   applyForegroundStretch,
   fillSoftMaskInterior,
@@ -469,6 +470,7 @@ let canliStretchAralik = yeniStretchAraligi();
 
 /** Kaynak değişiminde çağrılır — yeni klip eski karenin aralığını miras almasın. */
 let liveStateGeneration = 0;
+export const depthGeneration = () => liveStateGeneration;
 
 export function resetLiveDepthState() {
   liveStateGeneration++;
@@ -1319,8 +1321,7 @@ interface LiveModel {
   proc: (i: unknown) => Promise<{ pixel_values: unknown }>;
   /** Model çalıştırması (WebGPU). */
   net: (i: Record<string, unknown>) => Promise<{ predicted_depth: { data: unknown; dims: number[] } }>;
-  /** `RawImage.fromCanvas` SENKRONDUR (Promise değil) — await'lemeye gerek yok. */
-  fromCanvas: (c: HTMLCanvasElement) => unknown;
+  fromPixels: (frame: ImageData) => unknown;
   /** Processor'ın hedef kenarını değiştirir (girdi boyu çalışma anında değişebilir). */
   setGirdi: (n: number) => void;
   /** Şu anki hedef kenar — gereksiz yazımı atlamak için. */
@@ -1362,7 +1363,7 @@ const yukleLiveModel = onceRetry<LiveModel>(async () => {
   const model: LiveModel = {
     proc: proc as LiveModel['proc'],
     net,
-    fromCanvas: (c: HTMLCanvasElement) => tf.RawImage.fromCanvas(c) as unknown,
+    fromPixels: frame => new tf.RawImage(frame.data, frame.width, frame.height, 4),
     // Hedef kenar: DPTImageProcessor en-boyu koruyup 14'ün katına yuvarlar
     // (`ensure_multiple_of: 14` — ViT patch boyu), yani çıktı kare DEĞİLDİR.
     setGirdi(n: number) {
@@ -1399,6 +1400,9 @@ const havuz = (buf: Float32Array | null, n: number) =>
  * tek geçişli özne kırpma ve maskeye bağlı son işleme uygulanır.
  */
 export interface LiveDepthOptions {
+  /** Read the result for this capture only, without waiting on segmentation. */
+  maskForFrame?: (frame: ImageData) => LiveDepthOptions['subjectMask'];
+  filter?: ReturnType<typeof createDepthFilter>['run'];
   /** Buffered uploads use the lower-latency V2 path while their offline cache is behind. */
   forceV2?: boolean;
   /** Discard obsolete work before it can mutate temporal normalization. */
@@ -1556,7 +1560,7 @@ export async function estimateDepthLive(
   if (!grabCanvas) {
     grabCanvas = document.createElement('canvas');
     // GPU tuvali: 4K kaynak küçültülürken ana belleğe kopyalanmaz (bkz. interpolate).
-    grabCtx = grabCanvas.getContext('2d');
+    grabCtx = grabCanvas.getContext('2d', { willReadFrequently: false });
   }
   const canvas = grabCanvas;
   if (canvas.width !== w || canvas.height !== h) {
@@ -1564,11 +1568,17 @@ export async function estimateDepthLive(
     canvas.height = h;
   }
   grabCtx!.drawImage(source, kx, ky, kw, kh, 0, 0, w, h);
+  // A full-frame capture is identical for the network, face/mask workers
+  // and luminance. Keep a separate native-resolution crop when requested.
+  const pixels = grabCtx!.getImageData(0, 0, w, h);
   let colorFrame: ImageData | undefined;
-  if (source instanceof HTMLVideoElement) {
+  if (source instanceof HTMLVideoElement && !kutu) {
+    colorFrame = pixels;
+    opts.onColorFrame?.(colorFrame, mediaTime);
+  } else if (source instanceof HTMLVideoElement) {
     if (!colorFrameCanvas) {
       colorFrameCanvas = document.createElement('canvas');
-      colorFrameCtx = colorFrameCanvas.getContext('2d');
+      colorFrameCtx = colorFrameCanvas.getContext('2d', { willReadFrequently: false });
     }
     if (colorFrameCtx) {
       const size = liveGrabSize(vw, vh);
@@ -1589,7 +1599,7 @@ export async function estimateDepthLive(
       const c = document.createElement('canvas');
       c.width = VDA_INPUT_WIDTH;
       c.height = VDA_INPUT_HEIGHT;
-      vdaCtx = c.getContext('2d');
+      vdaCtx = c.getContext('2d', { willReadFrequently: false });
     }
     vdaCtx!.drawImage(source, 0, 0, vw, vh, 0, 0, VDA_INPUT_WIDTH, VDA_INPUT_HEIGHT);
     vdaFrame = vdaCtx!.getImageData(0, 0, VDA_INPUT_WIDTH, VDA_INPUT_HEIGHT);
@@ -1598,7 +1608,7 @@ export async function estimateDepthLive(
   // Mikro rölyef luminance'ı — kare zaten çizili, yalnız okuma + dönüşüm.
   let kareLum: Float32Array | null = null;
   if (opts.detay !== false) {
-    const px = grabCtx!.getImageData(0, 0, w, h).data;
+    const px = pixels.data;
     // Rec.601 — videoPipe/seekCapture ile aynı katsayılar.
     kareLum = lumHavuz = havuz(lumHavuz, w * h);
     for (let i = 0, k = 0; i < px.length; i += 4, k++) {
@@ -1618,7 +1628,7 @@ export async function estimateDepthLive(
   if (!predicted) {
     model ??= await yukleLiveModel();
     if (model.girdi !== girdi) model.setGirdi(girdi);
-    const image = model.fromCanvas(canvas);
+    const image = model.fromPixels(pixels);
     const inputs = await model.proc(image);
     // TEK KUYRUK: maske (RMBG) aynı anda koşarsa ORT'nin WebGPU tamponu
     // geçersizleşiyor ve çıkarım patlıyor (gpuSirasinaGir docstring'i —
@@ -1651,13 +1661,20 @@ export async function estimateDepthLive(
   // BİREBİR aynı ızgarada ister — aksi halde stretch/sınırlama yanlış piksellere
   // uygulanır ve siluet kenarı kayar. Kırpma sonrası hedef, geri gömülen TAM
   // KARE ızgarasıdır; maske zaten tam kare olduğu için kırpılmaz, ölçeklenir.
-  const maske = sm
-    ? sm.width === gw && sm.height === gh
-      ? sm.data
-      : resampleBilinear(sm.data, sm.width, sm.height, gw, gh)
+  // The crop needs a previous estimate, but the filter runs after inference.
+  // Prefer the matching result that arrived while the GPU was busy.
+  const aligned = (colorFrame && opts.maskForFrame?.(colorFrame)) ?? sm;
+  const maske = aligned
+    ? aligned.width === gw && aligned.height === gh
+      ? aligned.data
+      : resampleBilinear(aligned.data, aligned.width, aligned.height, gw, gh)
     : null;
+  const args: Parameters<typeof depthResultFromTensor> = [[gh, gw], gomulu.data, maske, lum, kutu, mediaTime];
+  const filtered = opts.filter ? await opts.filter({ generation, args }) : null;
+  if (!current()) throw new Error('Obsolete live frame');
+  if (filtered?.reset) resetLiveDepthState();
   return {
-    ...depthResultFromTensor([gh, gw], gomulu.data, maske, lum, kutu, mediaTime),
+    ...(filtered?.result ?? depthResultFromTensor(...args)),
     inferenceMs: performance.now() - started,
     mediaTime,
     colorFrame,
@@ -1684,6 +1701,8 @@ export function startLiveDepth(
   opts: {
     girdi?: number;
     girdiAl?: () => number;
+    filter?: LiveDepthOptions['filter'];
+    maskForFrame?: LiveDepthOptions['maskForFrame'];
     /**
      * Güncel özne maskesini döndürür. GETİRİCİ olarak alınır çünkü maske
      * döngü başladıktan SONRA (ilk derinlikten sonra) geliyor — sabit bir
@@ -1799,7 +1818,7 @@ export function startLiveDepth(
       interpolationCanvas = document.createElement('canvas');
       // willReadFrequently YOK: CPU tuvali 4K kareyi küçültmeden önce ana belleğe
       // kopyalar (ölçüldü: 22 ms p50, GPU tuvalinde 2 ms).
-      interpolationContext = interpolationCanvas.getContext('2d');
+      interpolationContext = interpolationCanvas.getContext('2d', { willReadFrequently: false });
     }
     if (!interpolationContext) return;
     const { width, height } = model.colorFrame;
@@ -1957,6 +1976,8 @@ export function startLiveDepth(
       try {
         return await estimateDepthLive(video, {
           forceV2: opts.forceV2?.(),
+          filter: opts.filter,
+          maskForFrame: opts.maskForFrame,
           girdi: size,
           subjectMask: mask,
           isCurrent,

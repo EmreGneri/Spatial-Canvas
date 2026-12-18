@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL } from './sourceColor.ts';
+import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL, VIDEO_SPLAT_GLSL } from './sourceColor.ts';
 import type { ParamDef } from '../engine/params';
 
 /**
@@ -192,6 +192,7 @@ const CRYSTAL_FRAGMENT = /* glsl */ `
 
   uniform sampler2D uImageTexture;
   ${SOURCE_COLOR_GLSL}
+  ${LIVE_MASK_GLSL}
   uniform float uHasImage;
 ${CRYSTAL_UNIFORM_GLSL}
 
@@ -216,6 +217,7 @@ ${CRYSTAL_SHADING_GLSL}
     vec3 V = normalize(-vViewPos);
     if (dot(N, V) < 0.0) N = -N; // arka yüzler ters normal taşıyabilir
 
+    if (presentedOpacity(vUv, 1.0, 0.0) < 0.5) discard;
     vec3 base = uHasImage > 0.5 ? decodeSourceColor(texture2D(uImageTexture, sourceColorUv(vUv))).rgb : vec3(0.55, 0.62, 0.72);
     base *= uTintColor;
 
@@ -242,6 +244,7 @@ ${CRYSTAL_SHADING_GLSL}
 const CRYSTAL_SPLAT_VERTEX = /* glsl */ `
   precision highp float;
 
+  ${VIDEO_SPLAT_GLSL}
   uniform sampler2D uSplatA;
   uniform sampler2D uSplatB;
   uniform sampler2D uSplatC;
@@ -275,8 +278,13 @@ const CRYSTAL_SPLAT_VERTEX = /* glsl */ `
     vec2 uv = splatUv(aSplatIndex);
     vec4 A = texture2D(uSplatA, uv);
     vec4 B = texture2D(uSplatB, uv);
-    vColorRgb = texture2D(uSplatC, uv).rgb;
     vOpacity = A.w;
+    if (uVideoGrid > 0.0) {
+      vColorRgb = videoSplat(aSplatIndex, A, vOpacity).rgb;
+      if (vOpacity <= 0.0) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+    } else {
+      vColorRgb = texture2D(uSplatC, uv).rgb;
+    }
 
     vec3 nW = normalize(B.xyz);
     vViewNormal = normalize(mat3(modelViewMatrix) * nW);
@@ -422,6 +430,9 @@ export function createCrystalSplatMaterial(shared: CrystalMaterial): THREE.Shade
   return new THREE.ShaderMaterial({
     uniforms: {
       ...shared.uniforms,
+      uVideoGrid: { value: 0 },
+      uObjectSeparation: { value: 0 },
+      uVideoRayDistance: { value: 0 },
       uSplatA: { value: null },
       uSplatB: { value: null },
       uSplatC: { value: null },

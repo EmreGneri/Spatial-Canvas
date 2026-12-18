@@ -100,6 +100,7 @@ if (process.argv.includes('--print')) {
 }
 
 // Pre-speedup output (base 5f0b34e).
+// Masked slope pairs use the two-sided photo cap tested in verify-25d-stability.mjs.
 const GOLDEN = {
   "smooth 1x1": "cb6c12bda079aae5",
   "slope 1x1": "cb6c12bda079aae5",
@@ -152,7 +153,7 @@ const GOLDEN = {
   "smooth 37x23": "1388838662cda9b0",
   "slope 37x23": "44152edc6a8aa4ea",
   "slope mask 37x23": "f05e8b5741f6afd7",
-  "slope pairs 37x23": "d8f22fb14d70f6ad",
+  "slope pairs 37x23": "44bcf174c283b20c",
   "slope pairs nomask 37x23": "4d4bc36bc4875de2",
   "slope step 37x23": "60f7fefe5e496f70",
   "detail 37x23": "2d53cd787da3c14b",
@@ -164,7 +165,7 @@ const GOLDEN = {
   "smooth 64x48": "0c98537ec65a3c78",
   "slope 64x48": "5faa089eedf896b1",
   "slope mask 64x48": "c9e0fdb3d4eec8f1",
-  "slope pairs 64x48": "670826e0141720c3",
+  "slope pairs 64x48": "02c568a6e13a7d9b",
   "slope pairs nomask 64x48": "73836dc329524ada",
   "slope step 64x48": "898004affee6bfd8",
   "detail 64x48": "76ecaae06e7b3409",
@@ -176,7 +177,7 @@ const GOLDEN = {
   "smooth 448x252": "3acce6dac2fd9549",
   "slope 448x252": "7cf26942f11eb576",
   "slope mask 448x252": "7cec6d281499751b",
-  "slope pairs 448x252": "09b46406aaa4face",
+  "slope pairs 448x252": "70c2075b2356d1e9",
   "slope pairs nomask 448x252": "2c4a4ae9c21224e1",
   "slope step 448x252": "7dea725f17242084",
   "detail 448x252": "a1d61aa5d6a9384a",
@@ -219,4 +220,4 @@ assert.equal(Object.keys(results).length, Object.keys(GOLDEN).length);
     + ` · buildSilhouette ${time(() => buildSilhouette(depth, w, h, null))}`
     + ` · sampleVolumePositions ${time(() => sampleVolumePositions(depth, w, h, { referenceVideo: { aspect: 16 / 9 } }))}`);
 }
-console.log(`verify-depth-cycle-parity: OK · ${Object.keys(GOLDEN).length} outputs bit-identical to the pre-speedup code`);
+console.log(`verify-depth-cycle-parity: OK · ${Object.keys(GOLDEN).length} outputs match the reference hashes`);

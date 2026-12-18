@@ -104,3 +104,6 @@ assert.match(src, /if \(flowClient && isLiveDepthResultStale/, 'stale drop only 
 assert.match(src, /if \(flowClient && previous && raw\.mediaTime > previous\.mediaTime/, 'flow blend only in the flow experiment');
 
 console.log(`OK video depth = reference pipeline pipeline${GOLDEN ? ' (golden output matched)' : ''}`);
+
+assert.match(app, /maskForFrame: frame => segmentRef\.current && !segmentKapaliRef\.current &&\s*fastReady\?\.frame === frame && fastReady\.job \? fastReady\.mask : null/, 'only the matching accepted live mask may replace the crop estimate');
+assert.match(src, /const aligned = \(colorFrame && opts\.maskForFrame\?\.\(colorFrame\)\) \?\? sm;/, 'without a matching mask the original path stays active');

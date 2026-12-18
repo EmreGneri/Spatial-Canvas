@@ -870,3 +870,22 @@ console.log('OK · kenar dökümü koruması (edgeFillGuard)');
   assert.ok(Math.abs(z(vYeni, 94, 64) - z(vYeni, 40, 64)) < 1e-6, 'video yeni: kol yerinde');
 }
 console.log('OK · yerel kenar dökümü (localEdgeFill)');
+// Video body ratio (category 'vücut'): default stays the reference; the body ratio deepens in proportion.
+{
+  const { sampleVolumePositions: s, VIDEO_DEPTH_RATIO, VIDEO_BODY_DEPTH_RATIO, referenceVideoZSpan } = await import('../src/engine/reconstruction/sampler.ts');
+  assert.equal(VIDEO_DEPTH_RATIO, 0.42, 'reference ratio unchanged');
+  const body = { cx: 0, cy: 0, rx: 0.3, ry: 0.9 };
+  assert.equal(referenceVideoZSpan(body, 2, undefined), referenceVideoZSpan(body, 2), 'undefined ratio = reference');
+  assert.ok(Math.abs(referenceVideoZSpan(body, 2, VIDEO_BODY_DEPTH_RATIO) / referenceVideoZSpan(body, 2) - VIDEO_BODY_DEPTH_RATIO / 0.42) < 1e-9);
+  assert.equal(referenceVideoZSpan({ ...body, rx: 5 }, 2, VIDEO_BODY_DEPTH_RATIO), 2 / 1.4, 'cap kept');
+  const W = 80, H = 64;
+  const d = Float32Array.from({ length: W * H }, (_, i) => 0.25 + 0.6 * ((i % W) / W));
+  const m = Float32Array.from(d, (_, i) => { const x = i % W, y = Math.floor(i / W); return x >= 23 && x < 58 && y >= 9 && y < 60 ? 1 : 0; });
+  const o = { gridSize: 32, foregroundMask: m, importanceSampling: false, referenceVideo: { aspect: W / H } };
+  const zs = (opt) => { const p = s(d, W, H, opt); let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < p.length; i += 4) if (p[i + 3] >= 0.99) { lo = Math.min(lo, p[i + 2]); hi = Math.max(hi, p[i + 2]); } return hi - lo; };
+  assert.deepEqual(s(d, W, H, { ...o, referenceVideo: { aspect: W / H, depthRatio: undefined } }), s(d, W, H, o), 'explicit undefined = same positions');
+  const ref = zs(o), deep = zs({ ...o, referenceVideo: { aspect: W / H, depthRatio: VIDEO_BODY_DEPTH_RATIO } });
+  assert.ok(deep > ref * 1.3, `body ratio deepens the subject: ${ref} -> ${deep}`);
+  console.log(`OK · video gövde oranı (${ref.toFixed(3)} -> ${deep.toFixed(3)})`);
+}
