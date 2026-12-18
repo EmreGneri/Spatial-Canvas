@@ -24,6 +24,8 @@ import { createVideoOcclusionMaterial, videoOcclusionMode, VIDEO_OCCLUSION_DEFAU
 import { createRevealSurface } from './revealSurface.ts';
 import { videoRelief } from './reconstruction/videoRelief.ts';
 import { createPhotoSurface } from './photoSurface.ts';
+import { createCheekSurface } from './cheekSurface.ts';
+import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { portraitCorrection } from './reconstruction/portraitAnatomy.ts';
 import { SplatObject, fillGaussiansFromPointCloud, uploadGaussianData } from './splats';
 import type { GaussianBufferData } from '../shaders/splatFixture';
@@ -205,6 +207,7 @@ export class Engine {
   private occlusionIgnoredLogged = '';
   private revealSurface?: ReturnType<typeof createRevealSurface>;
   private photoSurface?: ReturnType<typeof createPhotoSurface>;
+  private cheekSurface?: ReturnType<typeof createCheekSurface>;
   private portraitDelta?: THREE.DataTexture;
   private feedbackPass: FeedbackPass;
   private chromaticPass: ChromaticPass;
@@ -657,6 +660,33 @@ export class Engine {
       if (fill) this.revealSurface.material.uniforms = u;
     }
     const photo = fill && !this.videoTexture && u.uPhotoRayDistance?.value > 0;
+    if (this.cheekSurface) {
+      const name = this.renderModeName;
+      const style = name === 'ascii' ? 1 : name === 'neon' ? 2 : name === 'splat' ? 3 : 0;
+      const splat = style === 3 && this.splatObject?.mesh.visible && this.gaussianSource !== 'authored';
+      const active = style === 3 ? splat : this.points.visible && (style !== 0 || (name === 'points' && photo));
+      const point = (this.renderModes.get('points')?.material as THREE.ShaderMaterial)?.uniforms ?? u;
+      const mesh = this.cheekSurface;
+      mesh.visible = !!(active && scene && this.portraitDelta && !layerEdit && !this.layerGap
+        && !this.videoTexture && point.uPhotoRayDistance?.value && point.uHasImage?.value);
+      if (mesh.visible) {
+        const uniforms = mesh.material.uniforms;
+        uniforms.uStyle.value = style;
+        uniforms.uPositions.value = splat ? this.homeTexture : this.simulation.positionTexture;
+        uniforms.uPortraitWeight.value = style ? 0 : THREE.MathUtils.smoothstep(
+          Math.hypot(eye.x,eye.y)/Math.max(eye.length(),.001),.02,.15);
+        uniforms.uPortraitDelta.value = this.portraitDelta;
+        uniforms.uPhotoRayDistance = point.uPhotoRayDistance;
+        uniforms.uImageTexture = point.uImageTexture;
+        uniforms.uBrightness = point.uBrightness;
+        if (style === 1) {
+          uniforms.uAtlas.value = u.uAtlas.value;
+          uniforms.uCharSet.value = u.uCharSet.value;
+          uniforms.uGlyphSize.value = u.uPointSize.value * u.uDprScale.value / Math.max(.1,eye.length());
+          uniforms.uFirstVisibleGlyph.value = u.uFirstVisibleGlyph.value;
+        } else uniforms.uAtlas.value = null;
+      }
+    }
     if (u?.uPortraitWeight) {
       u.uPortraitDelta.value = photo ? this.portraitDelta ?? null : null;
       u.uPortraitWeight.value = photo && this.portraitDelta && eye
@@ -1187,7 +1217,21 @@ setPointsMaterial(material: THREE.Material) {
    * tüm setDepth çağrılarında (iç yeniden örneklemeler dahil) uygulanır. null = kapalı.
    * Video/kamerada hiç uygulanmaz.
    */
-  setYuzRolyefi(rolyef: YuzRolyefi | null) {
+  private clearCheekSurface() {
+    const mesh = this.cheekSurface;
+    if (!mesh) return;
+    mesh.removeFromParent();
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+    this.cheekSurface = undefined;
+  }
+
+  setYuzRolyefi(rolyef: YuzRolyefi | null, face?: YuzSonucu | null) {
+    this.clearCheekSurface();
+    if (rolyef && face) {
+      this.cheekSurface = createCheekSurface(face);
+      if (this.cheekSurface) this.scene.add(this.cheekSurface);
+    }
     this.yuzRolyefi = rolyef;
   }
 
@@ -1372,6 +1416,7 @@ setPointsMaterial(material: THREE.Material) {
    * varsa uHasImage yeniden 1 olur; yoksa derinlik rampasÄ±na dÃ¼ÅŸÃ¼lÃ¼r.
    */
   releasePhoto() {
+    this.clearCheekSurface();
     const detail = this.photoSurface?.material.uniforms.uPhotoDetail;
     if (detail) detail.value = null;
     this.photoDetail?.dispose();
@@ -2901,6 +2946,7 @@ this.simulation.dispose();
     this.revealSurface?.material.dispose();
     this.videoShellMask?.dispose();
     this.photoSurface?.geometry.dispose();
+    this.clearCheekSurface();
     this.photoDetail?.dispose();
     this.photoSurface?.material.dispose();
     this.portraitDelta?.dispose();

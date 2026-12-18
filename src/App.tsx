@@ -816,7 +816,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           ? `yüz rölyefi              ${Math.round(performance.now() - t3)} ms  (${yuz!.noktalar.length} nokta, güç tavanı ×${YUZ_GUCU})`
           : 'yüz rölyefi: yüz bulunamadı, uygulanmadı');
       }
-      engineRef.current!.setYuzRolyefi(rolyef);
+      engineRef.current!.setYuzRolyefi(rolyef, photoFace);
       if (!analitikDerinlik && isCurrent()) {
         try {
           const result = await kategoriBelirle();
