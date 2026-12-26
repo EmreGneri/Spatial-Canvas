@@ -1,0 +1,135 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8">
+<title>skin</title><link rel="stylesheet" href="../../public/fonts/plex.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#030303;font-family:'IBM Plex Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.board{width:1440px;height:900px;position:relative;overflow:hidden;margin:0 0 36px}
+.bl{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:14px;
+  padding:0 24px;background:#030303;border-bottom:1px solid rgba(255,255,255,.08);z-index:60;color:#EDEAE4}
+.bl b{font-size:12px;font-weight:600}
+.bl span{font-family:'IBM Plex Mono',monospace;font-size:10px;color:#6A6763;letter-spacing:.1em;text-transform:uppercase}
+.bl i{margin-left:auto;font-style:normal;font-family:'IBM Plex Mono',monospace;font-size:10px;color:#9A968F}
+.app{position:absolute;top:44px;left:0;right:0;bottom:0;overflow:hidden}
+.scene{position:absolute;inset:0;background:url('varliklar/scene.jpg') center/cover}
+.veil{position:absolute;inset:0}
+/* grain */
+.grain{position:absolute;inset:-50%;width:200%;height:200%;pointer-events:none;mix-blend-mode:overlay}
+.topbar{position:absolute;top:0;left:0;right:0;height:56px;display:flex;align-items:center;gap:18px;padding:0 22px;z-index:5}
+.wm{font-family:'IBM Plex Mono',monospace;font-size:13px;font-weight:500}
+.st{font-family:'IBM Plex Mono',monospace;font-size:10px;letter-spacing:.1em;display:flex;align-items:center;gap:8px}
+.rt{margin-left:auto;display:flex;align-items:center;gap:9px}
+.b{height:34px;padding:0 15px;border-radius:999px;font:500 12px 'IBM Plex Sans';display:flex;align-items:center;cursor:pointer}
+.strip{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:0 22px 24px;display:flex;align-items:flex-end}
+.modes{margin:0 auto;display:flex;gap:7px;padding:9px;border-radius:16px}
+.m{width:94px;text-align:center}
+.m i{display:block;height:40px;border-radius:8px;overflow:hidden;font-style:normal;background-size:cover}
+.m span{display:block;font-size:10px;margin-top:6px}
+.note{position:absolute;z-index:40;max-width:252px;font-size:11.5px;line-height:1.45;
+  background:rgba(3,3,3,.92);border:1px solid rgba(255,255,255,.14);border-radius:7px;padding:8px 10px;color:#EDEAE4}
+.note b{font-weight:600}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute">
+<filter id="gr"><feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" stitchTiles="stitch"/>
+<feColorMatrix type="saturate" values="0"/></filter>
+<filter id="gr2"><feTurbulence type="fractalNoise" baseFrequency="0.55" numOctaves="4" stitchTiles="stitch"/>
+<feColorMatrix type="saturate" values="0"/></filter>
+</svg>
+
+<!-- ───────── A ───────── -->
+<section class="board" id="sA" style="background:#070707">
+ <div class="bl"><b>6A · Grain / tek değer</b><span>tam monokrom · hiç renk yok</span><i>vurgu = saf beyaz</i></div>
+ <div class="app">
+  <div class="scene" style="filter:grayscale(.35) contrast(1.06)"></div>
+  <div class="veil" style="background:linear-gradient(transparent 46%,rgba(7,7,7,.86) 100%),linear-gradient(180deg,rgba(7,7,7,.7),transparent 15%)"></div>
+  <svg class="grain" style="opacity:.17"><rect width="100%" height="100%" filter="url(#gr)"/></svg>
+  <div class="topbar" style="color:#F2F2F0">
+   <div class="wm">spatial<span style="color:#6E6E6B">·</span>canvas</div>
+   <div class="st" style="color:#95958F"><span style="width:5px;height:5px;border-radius:50%;background:#F2F2F0"></span>FOTOĞRAF · 147K NOKTA · 60FPS</div>
+   <div class="rt">
+    <div class="b" style="color:#95958F">Paylaş</div>
+    <div class="b" style="background:#F2F2F0;color:#070707;font-weight:600">Dışa aktar</div></div>
+  </div>
+  <div class="strip">
+   <div class="b" style="border:1px solid rgba(255,255,255,.14);background:rgba(7,7,7,.6);backdrop-filter:blur(16px);color:#F2F2F0">＋ Kaynak</div>
+   <div class="modes" style="border:1px solid rgba(255,255,255,.1);background:rgba(7,7,7,.62);backdrop-filter:blur(20px)">
+    <div class="m"><i style="border:1.5px solid #F2F2F0;box-shadow:0 0 0 3px rgba(242,242,240,.12);background:radial-gradient(circle at 30% 30%,#d8d8d6 0,transparent 55%),#1a1a1a;background-size:7px 7px"></i><span style="color:#F2F2F0">Point Cloud</span></div>
+    <div class="m"><i style="border:1px solid rgba(255,255,255,.12);background:#101010;font-family:'IBM Plex Mono';font-size:7px;color:#6b6b68;line-height:1.1;padding:2px;overflow:hidden">@#%*+=-:.@#%*+=@#%</i><span style="color:#6E6E6B">ASCII</span></div>
+    <div class="m"><i style="border:1px solid rgba(255,255,255,.12);background:#0c0c0c;box-shadow:inset 0 0 13px rgba(255,255,255,.3)"></i><span style="color:#6E6E6B">Neon</span></div>
+    <div class="m"><i style="border:1px solid rgba(255,255,255,.12);background:linear-gradient(145deg,#4c4c4c,#1f1f1f)"></i><span style="color:#6E6E6B">Solid</span></div>
+    <div class="m"><i style="border:1px solid rgba(255,255,255,.12);background:radial-gradient(circle at 40% 45%,rgba(230,230,228,.8),transparent 60%),#141414"></i><span style="color:#6E6E6B">Splat</span></div>
+    <div class="m"><i style="border:1px solid rgba(255,255,255,.12);background:conic-gradient(from 20deg,#2b2b2b,#787876,#2b2b2b,#5a5a58,#2b2b2b)"></i><span style="color:#6E6E6B">Crystal</span></div>
+   </div>
+   <div class="b" style="color:#6E6E6B">⌥ İleri</div>
+  </div>
+ </div>
+ <div class="note" style="left:28px;top:150px"><b>Hiç hue yok.</b> Aktif durum renkle değil <b>değerle</b> işaretleniyor: saf beyaz kenar + halka. Grain tüm arayüzün üstünde, %17.</div>
+ <div class="note" style="left:28px;top:700px">Risk: grain küçük metni biraz yiyor. Alt sınır 11 px.</div>
+</section>
+
+<!-- ───────── B ───────── -->
+<section class="board" id="sB" style="background:#0D0D0E">
+ <div class="bl"><b>6B · Organik–dijital</b><span>arayüz nötr · tüm renk görüntüden gelir</span><i>vurgu = ters çevirme</i></div>
+ <div class="app">
+  <div class="scene"></div>
+  <div class="veil" style="background:linear-gradient(transparent 44%,rgba(13,13,14,.88) 100%),linear-gradient(180deg,rgba(13,13,14,.72),transparent 16%)"></div>
+  <svg class="grain" style="opacity:.09"><rect width="100%" height="100%" filter="url(#gr2)"/></svg>
+  <div class="topbar" style="color:#EAEAE8">
+   <div class="wm">spatial<span style="color:#67676A">·</span>canvas</div>
+   <div class="st" style="color:#8E8E90"><span style="width:5px;height:5px;border-radius:50%;background:#EAEAE8"></span>FOTOĞRAF · 147K NOKTA · 60FPS</div>
+   <div class="rt">
+    <div class="b" style="color:#8E8E90">Paylaş</div>
+    <div class="b" style="background:rgba(234,234,232,.95);color:#0D0D0E;font-weight:600">Dışa aktar</div></div>
+  </div>
+  <div class="strip">
+   <div class="b" style="border:1px solid rgba(255,255,255,.13);background:rgba(13,13,14,.55);backdrop-filter:blur(18px);color:#EAEAE8">＋ Kaynak</div>
+   <div class="modes" style="border:1px solid rgba(255,255,255,.09);background:rgba(13,13,14,.55);backdrop-filter:blur(22px)">
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;outline:2px solid #EAEAE8;outline-offset:1px"></i><span style="color:#EAEAE8;font-weight:500">Point Cloud</span></div>
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;filter:grayscale(1) contrast(2.6) brightness(.8);opacity:.75"></i><span style="color:#76767A">ASCII</span></div>
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;filter:saturate(2.4) hue-rotate(160deg) brightness(.7) contrast(1.5);opacity:.8"></i><span style="color:#76767A">Neon</span></div>
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;filter:saturate(.25) blur(1.1px) brightness(.9)"></i><span style="color:#76767A">Solid</span></div>
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;filter:blur(2.6px) brightness(1.15) saturate(1.3)"></i><span style="color:#76767A">Splat</span></div>
+    <div class="m"><i style="background:url('varliklar/scene.jpg') center/cover;filter:contrast(1.9) saturate(.5) brightness(1.05);opacity:.9"></i><span style="color:#76767A">Crystal</span></div>
+   </div>
+   <div class="b" style="color:#76767A">⌥ İleri</div>
+  </div>
+ </div>
+ <div class="note" style="left:28px;top:150px"><b>Mod kareleri senin kendi görüntün.</b> Her mod, yüklediğin karenin o moddaki hâlini gösteriyor. Ekranda tek renk kaynağı = kullanıcının görüntüsü.</div>
+ <div class="note" style="left:28px;top:700px">Arayüz gri skalada kalır, sahne değişince renk de değişir. Palet sabit değil, <b>girdiye bağlı</b>.</div>
+</section>
+
+<!-- ───────── C ───────── -->
+<section class="board" id="sC" style="background:#08070A">
+ <div class="bl"><b>6C · Ezoterik</b><span>beden–teknoloji gerilimi · bone + kozmik siyah</span><i>vurgu = ince halka</i></div>
+ <div class="app">
+  <div class="scene" style="filter:grayscale(.55) contrast(1.1) brightness(.92)"></div>
+  <div class="veil" style="background:linear-gradient(transparent 42%,rgba(8,7,10,.9) 100%),linear-gradient(180deg,rgba(8,7,10,.78),transparent 18%),repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px)"></div>
+  <svg class="grain" style="opacity:.14"><rect width="100%" height="100%" filter="url(#gr)"/></svg>
+  <div class="topbar" style="color:#E8E4DC">
+   <div class="wm" style="letter-spacing:.14em;text-transform:uppercase;font-size:11px">spatial canvas</div>
+   <div class="st" style="color:#84807A;letter-spacing:.22em;font-size:9.5px"><span style="width:6px;height:6px;border-radius:50%;border:1px solid #E8E4DC"></span>FOTOĞRAF · 147K · 60FPS</div>
+   <div class="rt">
+    <div class="b" style="color:#84807A;font-family:'IBM Plex Mono';font-size:10px;letter-spacing:.18em;text-transform:uppercase">Paylaş</div>
+    <div class="b" style="border:1px solid #E8E4DC;color:#E8E4DC;font-family:'IBM Plex Mono';font-size:10px;letter-spacing:.18em;text-transform:uppercase;border-radius:0">Dışa aktar</div></div>
+  </div>
+  <div class="strip">
+   <div class="b" style="border:1px solid rgba(232,228,220,.26);background:transparent;color:#E8E4DC;border-radius:0;font-family:'IBM Plex Mono';font-size:10px;letter-spacing:.18em;text-transform:uppercase">＋ Kaynak</div>
+   <div class="modes" style="border:1px solid rgba(232,228,220,.14);background:rgba(8,7,10,.6);backdrop-filter:blur(20px);border-radius:0;gap:0">
+    <div class="m" style="padding:0 10px;border-right:1px solid rgba(232,228,220,.1)"><i style="border-radius:0;background:radial-gradient(circle at 30% 30%,#cfcabf 0,transparent 55%),#15141a;background-size:7px 7px;position:relative"></i><span style="color:#E8E4DC;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">Point Cloud</span></div>
+    <div class="m" style="padding:0 10px;border-right:1px solid rgba(232,228,220,.1)"><i style="border-radius:0;background:#0f0e13;font-family:'IBM Plex Mono';font-size:7px;color:#5f5c66;line-height:1.1;padding:2px;overflow:hidden;opacity:.6">@#%*+=-:.@#%*+=@#%</i><span style="color:#5B584F;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">ASCII</span></div>
+    <div class="m" style="padding:0 10px;border-right:1px solid rgba(232,228,220,.1)"><i style="border-radius:0;background:#0b0a0f;box-shadow:inset 0 0 13px rgba(232,228,220,.26);opacity:.6"></i><span style="color:#5B584F;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">Neon</span></div>
+    <div class="m" style="padding:0 10px;border-right:1px solid rgba(232,228,220,.1)"><i style="border-radius:0;background:linear-gradient(145deg,#484550,#1d1c22);opacity:.6"></i><span style="color:#5B584F;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">Solid</span></div>
+    <div class="m" style="padding:0 10px;border-right:1px solid rgba(232,228,220,.1)"><i style="border-radius:0;background:radial-gradient(circle at 40% 45%,rgba(232,228,220,.7),transparent 60%),#131219;opacity:.6"></i><span style="color:#5B584F;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">Splat</span></div>
+    <div class="m" style="padding:0 10px"><i style="border-radius:0;background:conic-gradient(from 20deg,#27262e,#74707e,#27262e,#55525e,#27262e);opacity:.6"></i><span style="color:#5B584F;font-family:'IBM Plex Mono';font-size:8.5px;letter-spacing:.16em;text-transform:uppercase">Crystal</span></div>
+   </div>
+   <div class="b" style="color:#5B584F;font-family:'IBM Plex Mono';font-size:10px;letter-spacing:.18em;text-transform:uppercase">⌥ İleri</div>
+  </div>
+  <div style="position:absolute;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);width:430px;height:430px;
+    border:1px solid rgba(232,228,220,.13);border-radius:50%"></div>
+  <div style="position:absolute;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);width:620px;height:620px;
+    border:1px solid rgba(232,228,220,.07);border-radius:50%"></div>
+ </div>
+ <div class="note" style="left:28px;top:150px"><b>Yine hiç hue yok</b> — bone (#E8E4DC) + kozmik siyah (#08070A). Köşeler keskin, düğmeler hap değil dikdörtgen. Mono dizgi, 0.18em harf aralığı.</div>
+ <div class="note" style="left:28px;top:660px">Tuvalin üstünde <b>ince hizalama halkaları</b>: ölçüm aleti / tılsım ikiliği. İsteğe bağlı, kapatılabilir.</div>
+ <div class="note" style="left:1158px;top:150px">Risk: en karakterli olan bu, ama <b>en dar</b> olan da bu. Gündelik bir araçtan çok bir eser gibi duruyor.</div>
+</section>
+</body></html>

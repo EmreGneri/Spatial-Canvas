@@ -50,25 +50,31 @@ Destekleyen literatür: NN/g progressive disclosure — ikiden fazla kademe deri
 
 ---
 
-## Renk ve dizgi (pano 6)
+## Renk ve dizgi (pano 6A / 6B / 6C)
 
-"Çok AI duruyor"un kaynağı tipografi değil — **IBM Plex kalıyor.** İki şey:
+İlk öneri (nötr zemin + tek terracotta) reddedildi: fazla jenerik SaaS paleti,
+projenin görsel yönüyle ilgisi yok. Yön: **grain, monokrom, organik–dijital
+ikilik.** Üç deneme, üçü de Yön B düzeninin aynısı — sadece deri değişiyor.
+Üçünde de **hiç hue yok**; IBM Plex kalıyor.
 
-1. Amber (`#D9873F`) aktif durumda, onay kutusunda, odak halkasında ve başlıkta aynı anda. Vurgu her yerdeyse vurgu yok.
-2. Kahve-siyah zemin + turuncu, 2023 AI aracı paletinin tam ortası.
+**6A · Grain / tek değer** — zemin `#070707`, metin `#F2F2F0`. Aktif durum renkle
+değil değerle işaretleniyor: saf beyaz kenar + halka. Grain %17, tüm arayüzün
+üstünde. Risk: grain 11 px'in altındaki metni yiyor.
 
-Öneri — zemin nötrleşsin, vurgu seyrelsin:
+**6B · Organik–dijital** — arayüz gri skalada sabit, **tüm renk kullanıcının
+kendi görüntüsünden** geliyor. Mod kareleri yüklenen karenin o moddaki hâli, yani
+palet sabit değil, girdiye bağlı. Aktif durum = ters çevirme (beyaz dolgu).
+Grain %9.
 
-| | Bugün | Öneri |
-|---|---|---|
-| zemin | `#0B0A09` | `#0A0A0B` |
-| yüzey | `#1C1A18` | `#141416` |
-| metin | `#F0ECE6` | `#EDEAE4` |
-| vurgu | `#D9873F` | `#D4663B` |
+**6C · Ezoterik** — bone `#E8E4DC` + kozmik siyah `#08070A`. Köşeler keskin,
+düğmeler hap değil dikdörtgen, dizgi tamamen mono ve 0.18em aralıklı. Tuvalin
+üstünde ince hizalama halkaları (ölçüm aleti / tılsım ikiliği, kapatılabilir).
+Grain %14 + 3 px tarama çizgisi. En karakterli olan bu, ama gündelik bir araçtan
+çok bir eser gibi duruyor.
 
-Dört kural: vurgu **yalnız** aktif mod + odak halkası · birincil eylem beyaz hap, ekranda bir tane · sayılar her zaman Plex Mono · kutu gölgesi yok, yalnız %7 beyaz kıl çizgi.
-
----
+Ortak kurallar, hangisi seçilirse seçilsin: vurgu için renk kullanılmaz, değer
+veya ters çevirme kullanılır · birincil eylem ekranda bir tane · sayılar her
+zaman Plex Mono · kutu gölgesi yok, yalnız kıl çizgi.
 
 ## Sıra
 
