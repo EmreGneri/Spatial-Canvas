@@ -1,0 +1,235 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>ez</title>
+<link rel="stylesheet" href="../../public/fonts/plex.css">
+<style>
+:root{
+  --bone:#E8E4DC; --bone2:#A9A49A; --bone3:#7A756C;
+  --ink:#08070A; --line:rgba(232,228,220,.18); --line2:rgba(232,228,220,.30);
+  --sans:'IBM Plex Sans',system-ui,sans-serif; --mono:'IBM Plex Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialiased}
+.board{width:1440px;height:900px;position:relative;overflow:hidden;margin:0 0 36px;background:var(--ink)}
+.bl{position:absolute;top:0;left:0;right:0;height:44px;display:flex;align-items:center;gap:14px;
+  padding:0 24px;background:#030303;border-bottom:1px solid rgba(255,255,255,.08);z-index:60;color:var(--bone)}
+.bl b{font-size:12px;font-weight:600}
+.bl span{font-family:var(--mono);font-size:10px;color:#6A6763;letter-spacing:.1em;text-transform:uppercase}
+.bl i{margin-left:auto;font-style:normal;font-family:var(--mono);font-size:10px;color:var(--bone2)}
+.app{position:absolute;top:44px;left:0;right:0;bottom:0;overflow:hidden}
+.scene{position:absolute;inset:0;background:url('varliklar/scene.jpg') center/cover;filter:grayscale(.5) contrast(1.08) brightness(.95)}
+.veil{position:absolute;inset:0;background:
+  linear-gradient(transparent 42%,rgba(8,7,10,.9) 100%),
+  linear-gradient(180deg,rgba(8,7,10,.78),transparent 18%),
+  repeating-linear-gradient(0deg,rgba(0,0,0,.10) 0 1px,transparent 1px 3px)}
+.grain{position:absolute;inset:-50%;width:200%;height:200%;pointer-events:none;mix-blend-mode:overlay;opacity:.14}
+
+/* ── İKİ SES ───────────────────────────────────────────── */
+/* makine sesi: mono, büyük harf, geniş aralık */
+.mch{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--bone3)}
+/* insan sesi: sans, cümle düzeni */
+.hum{font-family:var(--sans);font-size:12.5px;font-weight:500;letter-spacing:0;color:var(--bone)}
+
+.topbar{position:absolute;top:0;left:0;right:0;height:58px;display:flex;align-items:center;gap:20px;padding:0 22px;z-index:5}
+.wm{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--bone)}
+.rt{margin-left:auto;display:flex;align-items:center;gap:10px}
+.btn{height:34px;padding:0 16px;border:1px solid transparent;border-radius:0;background:transparent;
+  display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--bone2);font:500 12.5px var(--sans)}
+.btn.o{border-color:var(--line2);color:var(--bone)}
+.btn.s{background:var(--bone);color:var(--ink);font-weight:600}
+.strip{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:0 22px 24px;display:flex;align-items:flex-end}
+.modes{margin:0 auto;display:flex;border:1px solid var(--line);background:rgba(8,7,10,.62);backdrop-filter:blur(20px)}
+.m{width:100px;padding:9px 8px 8px;text-align:center;position:relative;border-right:1px solid rgba(232,228,220,.09)}
+.m:last-child{border-right:0}
+.m i{display:block;height:40px;font-style:normal;background-size:cover;opacity:.82;
+  border:1px solid rgba(232,228,220,.14)}
+.m span{display:block;font:400 11.5px var(--sans);color:var(--bone2);margin-top:7px}
+.m.on{background:rgba(232,228,220,.07)}
+.m.on i{opacity:1;border-color:var(--bone)}
+.m.on span{color:var(--bone);font-weight:500}
+.m.on::before,.m.on::after{content:'';position:absolute;width:7px;height:7px;border:1px solid var(--bone)}
+.m.on::before{top:3px;left:3px;border-right:0;border-bottom:0}
+.m.on::after{bottom:3px;right:3px;border-left:0;border-top:0}
+.note{position:absolute;z-index:40;max-width:250px;font-size:11.5px;line-height:1.45;
+  background:rgba(3,3,3,.93);border:1px solid rgba(232,228,220,.2);padding:9px 11px;color:var(--bone)}
+.note b{font-weight:600}.note u{text-decoration:none;color:#8FD6C8}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute"><filter id="g">
+<feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="3" stitchTiles="stitch"/>
+<feColorMatrix type="saturate" values="0"/></filter></svg>
+
+<!-- ─── 7A ─── -->
+<section class="board" id="z1">
+ <div class="bl"><b>7A · Ezoterik, günlük</b><span>6C'nin sesi · iki sesli dizgi sistemi</span><i>halkalar gitti · kontrast +</i></div>
+ <div class="app">
+  <div class="scene"></div><div class="veil"></div>
+  <svg class="grain"><rect width="100%" height="100%" filter="url(#g)"/></svg>
+  <div class="topbar">
+   <div class="wm">spatial canvas</div>
+   <div class="mch" style="display:flex;align-items:center;gap:9px;color:var(--bone2)">
+     <span style="width:6px;height:6px;border:1px solid var(--bone)"></span>FOTOĞRAF · 147K · 60FPS</div>
+   <div class="rt"><div class="btn">Paylaş</div><div class="btn s">Dışa aktar</div></div>
+  </div>
+  <div class="strip">
+   <div class="btn o" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px)">＋ Kaynak</div>
+   <div class="modes">
+    <div class="m on"><i style="background:radial-gradient(circle at 30% 30%,#cfcabf 0,transparent 55%),#15141a;background-size:7px 7px"></i><span>Point Cloud</span></div>
+    <div class="m"><i style="background:#0f0e13;font-family:var(--mono);font-size:7px;color:#817d88;line-height:1.1;padding:2px;overflow:hidden">@#%*+=-:.@#%*+=@#%</i><span>ASCII</span></div>
+    <div class="m"><i style="background:#0b0a0f;box-shadow:inset 0 0 13px rgba(232,228,220,.4)"></i><span>Neon</span></div>
+    <div class="m"><i style="background:linear-gradient(145deg,#5a5764,#242229)"></i><span>Solid</span></div>
+    <div class="m"><i style="background:radial-gradient(circle at 40% 45%,rgba(232,228,220,.82),transparent 60%),#131219"></i><span>Splat</span></div>
+    <div class="m"><i style="background:conic-gradient(from 20deg,#2d2c35,#8a8694,#2d2c35,#625f6c,#2d2c35)"></i><span>Crystal</span></div>
+   </div>
+   <div class="btn">⌥ İleri</div>
+  </div>
+ </div>
+ <div class="note" style="left:26px;top:146px"><b>Mod adları artık sans, cümle düzeni.</b> 6C'de mono-büyük harf-0.16em'di; altı etiketi okumak yavaştı. Yön B'nin tüm amacı hızlı taranmasıydı.</div>
+ <div class="note" style="left:26px;top:306px"><b>Durum satırı mono kaldı</b> — onu makine yazıyor. Ses ayrımı burada: büyük harf mono = sistem konuşuyor.</div>
+ <div class="note" style="left:1164px;top:146px"><b>Halkalar kaldırıldı.</b> Tuvali eser gibi gösteren asıl şey oydu. Opsiyonel "ritüel" anahtarı olarak kalabilir.</div>
+ <div class="note" style="left:1164px;top:300px">Tarama çizgisi %22 → <b>%10</b>. Doku olarak kalıyor, filtre olmaktan çıkıyor.</div>
+ <div class="note" style="left:26px;top:690px">Pasif kareler %60 → <b>%82</b>, kıl çizgi %14 → %18, pasif etiket <b>#A9A49A</b>. Aktif kare köşe çentikleriyle işaretli, sadece parlaklıkla değil.</div>
+</section>
+
+<!-- ─── 7B ─── -->
+<section class="board" id="z2">
+ <div class="bl"><b>7B · Yoğunluk testi</b><span>aynı deri, gerçek kullanım · iki panel açık</span><i>“eser mi, alet mi” sınavı</i></div>
+ <div class="app">
+  <div class="scene" style="right:286px"></div><div class="veil" style="right:286px"></div>
+  <svg class="grain"><rect width="100%" height="100%" filter="url(#g)"/></svg>
+  <div class="topbar" style="right:286px">
+   <div class="wm">spatial canvas</div>
+   <div class="mch" style="display:flex;align-items:center;gap:9px;color:var(--bone2)">
+     <span style="width:6px;height:6px;border:1px solid var(--bone)"></span>FOTOĞRAF · 147K · 60FPS</div>
+   <div class="rt"><div class="btn">Paylaş</div><div class="btn s">Dışa aktar</div></div>
+  </div>
+
+  <!-- ileri paneli -->
+  <div style="position:absolute;z-index:6;right:0;top:0;bottom:0;width:286px;background:#0B0A0E;
+    border-left:1px solid var(--line);padding:18px 18px 0;overflow:hidden">
+   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
+     <div class="mch" style="color:var(--bone)">İleri</div><div class="mch">esc</div></div>
+
+   <div class="mch" style="margin-bottom:11px">Geometri</div>
+   <div class="rw"><span>Nokta yoğunluğu</span><b>147 328</b></div><div class="sl"><u style="width:62%"></u></div>
+   <div class="rw"><span>Derinlik ölçeği</span><b>1.24</b></div><div class="sl"><u style="width:40%"></u></div>
+   <div class="rw"><span>Nesne ayırma</span><i class="tg on"></i></div>
+
+   <div style="height:1px;background:rgba(232,228,220,.1);margin:18px 0"></div>
+   <div class="mch" style="margin-bottom:11px">Yüzey</div>
+   <div class="rw"><span>Kenar eşiği</span><b>0.38</b></div><div class="sl"><u style="width:38%"></u></div>
+   <div class="rw"><span>Parlama</span><b>0.12</b></div><div class="sl"><u style="width:12%"></u></div>
+   <div class="rw"><span>Gölgeleme</span><i class="tg"></i></div>
+
+   <div style="height:1px;background:rgba(232,228,220,.1);margin:18px 0"></div>
+   <div class="mch" style="margin-bottom:11px">Sahne</div>
+   <div class="rw"><span>Sis</span><b>0.00</b></div><div class="sl"><u style="width:2%"></u></div>
+   <div class="rw"><span>Uzak arka planı soldur</span><i class="tg on"></i></div>
+   <div class="rw"><span>Tracking</span><i class="tg"></i></div>
+   <div style="display:flex;gap:8px;margin-top:18px">
+     <div class="btn o" style="flex:1;justify-content:center;height:32px;font-size:11.5px">Presetler</div>
+     <div class="btn o" style="flex:1;justify-content:center;height:32px;font-size:11.5px">Sıfırla</div></div>
+  </div>
+
+  <!-- kaynak menüsü -->
+  <div style="position:absolute;z-index:7;left:22px;bottom:78px;width:214px;background:#0B0A0E;
+    border:1px solid var(--line);padding:7px">
+   <div class="mch" style="padding:7px 9px 9px">Kaynak</div>
+   <div class="mi on"><span>Fotoğraf</span><em>⌘1</em></div>
+   <div class="mi"><span>Video</span><em>⌘2</em></div>
+   <div class="mi"><span>Kamera</span><em>⌘3</em></div>
+   <div class="mi"><span>3B eğit</span><em>⌘4</em></div>
+  </div>
+
+  <div class="strip" style="right:286px">
+   <div class="btn o" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px);border-color:var(--bone);color:var(--bone)">＋ Kaynak</div>
+   <div class="modes">
+    <div class="m on" style="width:88px"><i style="background:radial-gradient(circle at 30% 30%,#cfcabf 0,transparent 55%),#15141a;background-size:7px 7px"></i><span>Point Cloud</span></div>
+    <div class="m" style="width:88px"><i style="background:#0f0e13;font-family:var(--mono);font-size:7px;color:#817d88;line-height:1.1;padding:2px;overflow:hidden">@#%*+=-:.@#%*+=</i><span>ASCII</span></div>
+    <div class="m" style="width:88px"><i style="background:#0b0a0f;box-shadow:inset 0 0 13px rgba(232,228,220,.4)"></i><span>Neon</span></div>
+    <div class="m" style="width:88px"><i style="background:linear-gradient(145deg,#5a5764,#242229)"></i><span>Solid</span></div>
+    <div class="m" style="width:88px"><i style="background:radial-gradient(circle at 40% 45%,rgba(232,228,220,.82),transparent 60%),#131219"></i><span>Splat</span></div>
+    <div class="m" style="width:88px"><i style="background:conic-gradient(from 20deg,#2d2c35,#8a8694,#2d2c35,#625f6c,#2d2c35)"></i><span>Crystal</span></div>
+   </div>
+   <div class="btn" style="color:var(--bone)">⌥ İleri</div>
+  </div>
+ </div>
+ <div class="note" style="left:310px;top:150px"><b>13 kaydırıcı ve anahtar, hâlâ okunuyor.</b> Çünkü bölüm başlıkları mono-büyük harf (makine), satır adları sans cümle düzeni (insan). Ses farkı hiyerarşiyi tek başına kuruyor.</div>
+ <div class="note" style="left:310px;top:430px"><b>Sayılar mono.</b> 147 328, 1.24, 0.38 — hizalanıyorlar ve değiştiklerinde satır zıplamıyor.</div>
+ <div class="note" style="left:310px;top:600px">Kısayollar mono, etiketler sans. Aynı kural menüde de tutuyor.</div>
+ </section>
+<style>
+.rw{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}
+.rw span{font:400 11.5px var(--sans);color:var(--bone2)}
+.rw b{font:400 11px var(--mono);color:var(--bone)}
+.sl{height:2px;background:rgba(232,228,220,.14);margin-bottom:15px;position:relative}
+.sl u{position:absolute;left:0;top:0;bottom:0;background:var(--bone);text-decoration:none}
+.sl u::after{content:'';position:absolute;right:-1px;top:-4px;width:2px;height:10px;background:var(--bone)}
+.tg{display:block;width:30px;height:16px;border:1px solid rgba(232,228,220,.3);position:relative;font-style:normal}
+.tg::after{content:'';position:absolute;left:2px;top:2px;width:10px;height:10px;background:rgba(232,228,220,.3)}
+.tg.on{border-color:var(--bone)}
+.tg.on::after{left:auto;right:2px;background:var(--bone)}
+.mi{display:flex;align-items:center;justify-content:space-between;padding:9px;cursor:pointer}
+.mi span{font:400 12.5px var(--sans);color:var(--bone2)}
+.mi em{font-style:normal;font:400 9.5px var(--mono);letter-spacing:.12em;color:#5E5A55}
+.mi.on{background:rgba(232,228,220,.08)}
+.mi.on span{color:var(--bone);font-weight:500}
+</style>
+
+<!-- ─── 7C ─── -->
+<section class="board" id="z3" style="background:#08070A">
+ <div class="bl"><b>7C · İki ses kuralı</b><span>6C'yi daraltmayan hâli · tek kural</span><i>makine mi yazdı, insan mı basacak</i></div>
+ <div style="position:absolute;top:44px;left:0;right:0;bottom:0;padding:40px 54px;color:var(--bone)">
+  <div style="font:400 20px var(--sans);margin-bottom:8px;max-width:980px;line-height:1.4">
+   Bir satır <b style="font-weight:600">mono–büyük harf–geniş aralık</b> olur, çünkü onu makine yazdı.
+   İnsanın okuyup karar verdiği ya da bastığı her şey <b style="font-weight:600">sans, cümle düzeni</b> kalır.</div>
+  <div class="mch" style="margin-bottom:34px">6C bu ayrımı yapmıyordu — her şey mono-büyük harfti, o yüzden dar duruyordu</div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line)">
+   <div style="padding:22px 26px;border-right:1px solid var(--line)">
+    <div class="mch" style="color:var(--bone);margin-bottom:5px">Makine sesi</div>
+    <div style="font:400 11.5px var(--sans);color:var(--bone3);margin-bottom:22px">Plex Mono · 9.5–10 px · büyük harf · 0.18em</div>
+    <div class="ex"><i>durum</i><span class="mch" style="color:var(--bone2)">FOTOĞRAF · 147K · 60FPS</span></div>
+    <div class="ex"><i>bölüm</i><span class="mch" style="color:var(--bone2)">GEOMETRİ</span></div>
+    <div class="ex"><i>kısayol</i><span class="mch" style="color:var(--bone2)">⌘1</span></div>
+    <div class="ex"><i>sayı</i><span style="font:400 13px var(--mono);color:var(--bone)">147 328</span></div>
+    <div class="ex" style="border:0"><i>kelime işareti</i><span style="font:400 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--bone)">spatial canvas</span></div>
+   </div>
+   <div style="padding:22px 26px">
+    <div class="mch" style="color:var(--bone);margin-bottom:5px">İnsan sesi</div>
+    <div style="font:400 11.5px var(--sans);color:var(--bone3);margin-bottom:22px">Plex Sans · 11.5–12.5 px · cümle düzeni · 0 aralık</div>
+    <div class="ex"><i>düğme</i><span style="font:500 12.5px var(--sans)">Dışa aktar</span></div>
+    <div class="ex"><i>mod adı</i><span style="font:400 11.5px var(--sans)">Point Cloud</span></div>
+    <div class="ex"><i>ayar satırı</i><span style="font:400 11.5px var(--sans);color:var(--bone2)">Nokta yoğunluğu</span></div>
+    <div class="ex"><i>yönerge</i><span style="font:400 11.5px var(--sans);color:var(--bone2)">fotoğrafını buraya bırak</span></div>
+    <div class="ex" style="border:0"><i>menü</i><span style="font:400 12.5px var(--sans)">3B eğit</span></div>
+   </div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:44px;margin-top:34px">
+   <div>
+    <div class="mch" style="color:var(--bone);margin-bottom:14px">6C'den değişenler</div>
+    <div class="ch"><em>−</em>Tuval halkaları kaldırıldı<u>eseri alet yapan tek hamle</u></div>
+    <div class="ch"><em>→</em>Mod adları mono-büyük harf → sans cümle<u>tarama hızı</u></div>
+    <div class="ch"><em>→</em>Düğme etiketleri mono-büyük harf → sans<u>Türkçe büyük harf İ/I sorunu da gidiyor</u></div>
+    <div class="ch"><em>↑</em>Pasif %60 → %82 · kıl çizgi %14 → %18<u>okunabilirlik</u></div>
+    <div class="ch"><em>↓</em>Tarama çizgisi %22 → %10<u>doku kalsın, filtre olmasın</u></div>
+    <div class="ch"><em>+</em>Aktif kareye köşe çentiği<u>vurgu yalnız parlaklığa binmesin</u></div>
+   </div>
+   <div>
+    <div class="mch" style="color:var(--bone);margin-bottom:14px">Değişmeyenler</div>
+    <div class="ch"><em>=</em>Bone <b style="font:400 11px var(--mono)">#E8E4DC</b> · kozmik siyah <b style="font:400 11px var(--mono)">#08070A</b></div>
+    <div class="ch"><em>=</em>Hiç hue yok</div>
+    <div class="ch"><em>=</em>Keskin köşe, hap düğme yok</div>
+    <div class="ch"><em>=</em>Grain %14</div>
+    <div class="ch"><em>=</em>Geniş aralıklı mono mikro etiketler</div>
+    <div class="ch"><em>=</em>Ekranda tek dolu düğme</div>
+   </div>
+  </div>
+ </div>
+</section>
+<style>
+.ex{display:flex;align-items:baseline;gap:18px;padding:11px 0;border-bottom:1px solid rgba(232,228,220,.08)}
+.ex i{font-style:normal;font:400 9.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#56524C;min-width:102px}
+.ch{display:flex;align-items:baseline;gap:11px;font:400 12px var(--sans);color:var(--bone);padding:7px 0;line-height:1.4}
+.ch em{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--bone3);min-width:12px}
+.ch u{text-decoration:none;font:400 11px var(--sans);color:#6E6A63;margin-left:auto;text-align:right;max-width:210px}
+</style>
+</body></html>

@@ -76,6 +76,32 @@ Ortak kurallar, hangisi seçilirse seçilsin: vurgu için renk kullanılmaz, de�
 veya ters çevirme kullanılır · birincil eylem ekranda bir tane · sayılar her
 zaman Plex Mono · kutu gölgesi yok, yalnız kıl çizgi.
 
+## Seçilen deri: 6C'nin sesi, daraltmadan (pano 7A / 7B / 7C)
+
+6C'nin tipografisi seçildi. Dar durmasının sebebi dizginin kendisi değil, dizginin
+**her şeye** uygulanmış olmasıydı: mod adları, düğme etiketleri, menü satırları —
+hepsi mono, büyük harf, 0.18em. İki kelimeden uzun hiçbir şey okunmuyordu ve her
+eleman aynı tonda bağırdığı için hiyerarşi kalmıyordu.
+
+**Tek kural:** bir satır mono–büyük harf–geniş aralık olur, çünkü onu makine yazdı.
+İnsanın okuyup karar verdiği ya da bastığı her şey sans, cümle düzeni kalır.
+
+| | Nerede | Dizgi |
+|---|---|---|
+| Makine sesi | durum, bölüm başlığı, kısayol, sayı, kelime işareti | Plex Mono · 9.5–10 px · büyük harf · 0.18em |
+| İnsan sesi | düğme, mod adı, ayar satırı, yönerge, menü | Plex Sans · 11.5–12.5 px · cümle düzeni · 0 aralık |
+
+6C'den değişenler: tuval halkaları kaldırıldı (eseri alet yapan tek hamle) · mod
+adları ve düğme etiketleri sans cümle düzenine geçti (Türkçe büyük harf İ/I sorunu
+da böylece gidiyor) · pasif kareler %60 → %82, kıl çizgi %14 → %18 · tarama çizgisi
+%22 → %10 · aktif kareye köşe çentiği eklendi, vurgu yalnız parlaklığa binmiyor.
+
+Değişmeyenler: bone `#E8E4DC` + kozmik siyah `#08070A` · hiç hue yok · keskin köşe,
+hap düğme yok · grain %14 · geniş aralıklı mono mikro etiketler · ekranda tek dolu düğme.
+
+Pano 7B yoğunluk testi: aynı deri, İleri paneli ve Kaynak menüsü açık, 13 kaydırıcı
+ve anahtar. Ses ayrımı hiyerarşiyi tek başına kuruyor; deri yoğunlukta ayakta kalıyor.
+
 ## Sıra
 
 1. Preset panelini açılışta kapat, kutulara gerçek önizleme üret (yarım kalmışlık izlenimi buradan geliyor — tek maddede en büyük kazanç)
