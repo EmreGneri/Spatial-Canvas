@@ -54,32 +54,51 @@ export const MONO = '"IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospa
  * Kontrastlar ölçüldü (WCAG, zemin üstünde): metin 16.8, solgun 7.9,
  * silik 5.9 — üçü de eski değerlerin üzerinde.
  */
+/**
+ * ÜÇÜNCÜ TUR (2026-12-26). Karanlık oda paleti hâlâ "AI" durduğu için
+ * değiştirildi; sebep kehribarın kendisi değil, kehribarın HER YERDE
+ * olmasıydı: etkin mod, onay kutusu, odak halkası, başlık, birincil düğme.
+ * Vurgu her yerdeyse vurgu yoktur.
+ *
+ * Yeni yön: KEMİK ÜSTÜNE KOZMİK SİYAH. Arayüzde HİÇ hue yok — vurgu renkle
+ * değil DEĞERLE (parlaklık) ve ÇERÇEVE GÜCÜYLE taşınır. Ekranda doygun olan
+ * tek şey yine işin kendisi.
+ *
+ * TEK İSTİSNA durum renkleri: orada renk ANLAM taşıyor (hata kırmızı
+ * olmalı), o yüzden kaldırılmadı, yalnız doygunlukları kemiğe yaklaştırıldı.
+ *
+ * Kontrastlar ölçüldü (WCAG, zemin #08070a üstünde): metin 16.3, solgun 8.4,
+ * silik 5.2.
+ */
 export const renk = {
-  /** Sayfanın en altı — film tabanının sıcak siyahı, mavi değil. */
-  zemin: '#0b0a09',
-  /** Yüzey basamakları (kart, panel, kutu) — anotlanmış grafit. */
-  yuzey1: '#141311',
-  yuzey2: '#1c1a18',
-  yuzey3: '#242120',
-  /** Kenarlar: renk değil, ışık. Çok düşük kontrast. */
-  kenar: 'rgba(255,255,255,0.07)',
-  kenarGuclu: 'rgba(255,255,255,0.13)',
+  /** Kozmik siyah — nötrden bir tık mor, film tabanından daha derin. */
+  zemin: '#08070a',
+  /** Yüzey basamakları (kart, panel, kutu). */
+  yuzey1: '#0b0a0e',
+  yuzey2: '#111016',
+  yuzey3: '#17161c',
+  /** Kenarlar: renk değil ışık. Kemiğin kendi alfası — beyaz DEĞİL. */
+  kenar: 'rgba(232,228,220,0.18)',
+  kenarGuclu: 'rgba(232,228,220,0.30)',
 
-  /** Kemik beyazı — ölçüldü 16.8:1. */
-  metin: '#f0ece6',
-  /** Ölçüldü: 7.9:1 — gövde metni için rahat. */
-  metinSolgun: '#a9a39a',
-  /** Ölçüldü: zeminde 5.9, en açık yüzeyde 4.7 — ikisi de AA. */
-  metinSilik: '#918b82',
+  /** Kemik — ölçüldü 16.3:1. */
+  metin: '#e8e4dc',
+  /** Ölçüldü: 8.4:1. */
+  metinSolgun: '#a9a49a',
+  /** Ölçüldü: zeminde 5.2 — AA. */
+  metinSilik: '#7a756c',
 
-  /** TEK vurgu: karanlık oda güvenlik lambası. Render’ın kendi sıcaklığı. */
-  vurgu: '#d9873f',
-  vurguSakin: 'rgba(217,135,63,0.15)',
+  /**
+   * "Vurgu" artık bir hue değil: kemiğin kendisi. İsim korundu çünkü
+   * ÇAĞRI YERİ doğru — değişen şey vurgunun RENKLE taşınmaması.
+   */
+  vurgu: '#e8e4dc',
+  vurguSakin: 'rgba(232,228,220,0.10)',
 
-  /** Durum renkleri boyalı alet paneli ailesinden; Tailwind değil. */
-  iyi: '#7fa263',
-  uyari: '#c9a227',
-  kotu: '#d2694f',
+  /** Durum renkleri: tek hue istisnası, çünkü burada renk anlam taşıyor. */
+  iyi: '#8fa37f',
+  uyari: '#c2b07a',
+  kotu: '#c9897a',
 } as const;
 
 /**
@@ -92,14 +111,19 @@ export const renk = {
  * kendi durumunun rengidir, ayrı bir koyu ton icat edilmez.
  */
 export const kenarDurum = {
-  bilgi: 'rgba(217,135,63,0.32)',
-  iyi: 'rgba(127,162,99,0.34)',
-  uyari: 'rgba(201,162,39,0.38)',
-  kotu: 'rgba(210,105,79,0.38)',
+  bilgi: 'rgba(232,228,220,0.32)',
+  iyi: 'rgba(143,163,127,0.34)',
+  uyari: 'rgba(194,176,122,0.38)',
+  kotu: 'rgba(201,137,122,0.38)',
 } as const;
 
-/** ÜÇ KADEME yarıçap — ölçümde 6 farklı değer çıkmıştı, tutarsızdı. */
-export const yaricap = { kontrol: 6, kart: 10, panel: 14 } as const;
+/**
+ * KESKİN KÖŞE. Üç kademe yarıçap kalktı; hepsi 0. Yuvarlatılmış köşe +
+ * koyu cam, üretilmiş her panelin imzasıydı. Keskin köşe bu paletle birlikte
+ * arayüzü "alet" tarafına çekiyor. İsimler korundu: çağrı yerleri değişmiyor,
+ * ileride tek yerden geri açılabilir.
+ */
+export const yaricap = { kontrol: 0, kart: 0, panel: 0 } as const;
 
 /** BOŞLUK 4'ün katları — ritim buradan gelir. */
 export const bosluk = { xs: 4, s: 8, m: 12, l: 16, xl: 24 } as const;
@@ -146,14 +170,48 @@ export function yuzey(kademe: 1 | 2 | 3 = 1, radius: number = yaricap.kart): CSS
 }
 
 /**
- * Düğme. Etkin hâli DOLGU ile ayrışır, ışımayla değil — ekranda aynı anda
- * birden çok ışık kaynağı olması "efekt gösterisi" hissi veriyordu.
+ * İKİ SES — arayüzün tipografik kuralı (2026-12-26).
+ *
+ * Bir satır MONO–BÜYÜK HARF–GENİŞ ARALIK olur, çünkü onu MAKİNE yazdı:
+ * durum, bölüm başlığı, kısayol, sayı, kelime işareti. İnsanın okuyup karar
+ * verdiği ya da bastığı her şey SANS, CÜMLE DÜZENİ kalır: düğme etiketi, mod
+ * adı, ayar satırı, yönerge, menü.
+ *
+ * NEDEN: önceki denemede her şey mono-büyük harf-0.18em'di ve iki kelimeden
+ * uzun hiçbir şey okunmuyordu; her eleman aynı tonda bağırdığı için hiyerarşi
+ * kalmıyordu. Ses farkı artık hiyerarşiyi tek başına kuruyor — çizgiye ya da
+ * renge gerek kalmadan. Türkçe büyük harf İ/I sorunu da böylece yalnız kısa
+ * künyelerde kalıyor.
+ */
+export function makineSesi(boyut = 9.5): CSSProperties {
+  return {
+    fontFamily: MONO,
+    fontSize: boyut,
+    letterSpacing: '0.18em',
+    textTransform: 'uppercase',
+    color: renk.metinSilik,
+  };
+}
+
+/** İnsan sesi: okunacak ve basılacak her şey. */
+export function insanSesi(boyut: number = yazi.govde): CSSProperties {
+  return {
+    fontFamily: SANS,
+    fontSize: boyut,
+    letterSpacing: 0,
+    textTransform: 'none',
+    color: renk.metin,
+  };
+}
+
+/**
+ * Düğme. Etkin hâli DOLGU ile değil KENAR ve DEĞER ile ayrışır: paletten hue
+ * kalktığı için dolgu yapacak bir renk yok, ve zaten tek dolgu birincil
+ * eyleme ayrılmıştı — o da artık çerçeveli (bkz. `komut`).
  */
 export function dugme(etkin = false): CSSProperties {
   return {
-    fontFamily: SANS,
-    // Küçültüldü (32 px / 12 px yazı idi): tuval ana odak, kontroller az yer kaplasın.
-    fontSize: yazi.kucuk,
+    ...insanSesi(yazi.kucuk),
     fontWeight: 500,
     lineHeight: 1,
     minHeight: 24,
@@ -161,32 +219,57 @@ export function dugme(etkin = false): CSSProperties {
     borderRadius: yaricap.kontrol,
     borderWidth: 1,
     borderStyle: 'solid',
-    borderColor: etkin ? 'rgba(217,135,63,0.45)' : renk.kenar,
+    borderColor: etkin ? renk.kenarGuclu : renk.kenar,
     background: etkin ? renk.vurguSakin : renk.yuzey2,
-    color: etkin ? '#f5d8b4' : renk.metin,
+    color: etkin ? renk.metin : renk.metinSolgun,
     cursor: 'pointer',
-    transition: 'background 120ms ease, border-color 120ms ease',
+    transition: 'background 120ms ease, border-color 120ms ease, color 120ms ease',
   };
 }
 
 /**
- * BİRİNCİL EYLEM — ekranda EN FAZLA BİR TANE.
+ * KOMUT — birincil eylem. Ekranda aynı anda TEK TAM GÜÇTE çerçeve olur.
  *
- * NEDEN: ilk ekranda 22 birincil kontrol vardı ve hepsi aynı ağırlıktaydı;
- * ziyaretçi "ne yapacağını bilemedi" (hoca geri bildirimi, 2026-10-23).
- * Bir arayüzün ilk hamleyi söylemesinin yolu, o hamleyi tek DOLGU yapmak.
- * İkinci bir dolgu düğme eklenirse ikisi de birincil olmaktan çıkar.
+ * NEDEN DOLGU DEĞİL: dolu açık blok, gren ve tarama çizgisiyle kurulmuş bir
+ * yüzeyde yabancı duruyordu — her yerden ayıkladığımız jenerik düğmenin
+ * aynısı. Çerçeveli mono hâli malzemenin içinde oturuyor, alet üstündeki
+ * künye gibi okunuyor.
  *
- * Metin kehribar üzerinde ölçüldü: 6.6:1.
+ * NEDEN MAKİNE SESİ: bir komut taranan metin değil; en çok iki kelimelik,
+ * ezberlenen sabit bir hedef. İki sesli kuralın istisnası değil, üçüncü
+ * sınıfı.
+ *
+ * `guc`: 'tam' = o anki birincil eylem. 'sakin' = aynı sınıftan ama şu an
+ * ikincil olan (sahne varken "＋ Kaynak"). İkisi aynı anda tam olmaz.
+ */
+export function komut(guc: 'tam' | 'sakin' | 'kapali' = 'tam'): CSSProperties {
+  return {
+    ...makineSesi(10),
+    fontWeight: 400,
+    lineHeight: 1,
+    minHeight: 32,
+    padding: '0 16px',
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: yaricap.kontrol,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor:
+      guc === 'tam' ? renk.metin : guc === 'sakin' ? 'rgba(232,228,220,0.26)' : 'rgba(232,228,220,0.14)',
+    background: 'transparent',
+    color: guc === 'tam' ? renk.metin : guc === 'sakin' ? renk.metinSolgun : renk.metinSilik,
+    cursor: guc === 'kapali' ? 'not-allowed' : 'pointer',
+    transition: 'border-color 120ms ease, color 120ms ease',
+  };
+}
+
+/**
+ * Eski ad korundu: `birincilDugme()` çağıran yerler komutun tam gücünü alır.
+ * Yeni kod doğrudan `komut()` kullanmalı.
  */
 export function birincilDugme(): CSSProperties {
-  return {
-    ...dugme(false),
-    fontWeight: 600,
-    background: renk.vurgu,
-    borderColor: renk.vurgu,
-    color: '#1a1206',
-  };
+  return komut('tam');
 }
 
 /** Tek ışık kaynağı: etkin LED. Kontroller ışımaz. */

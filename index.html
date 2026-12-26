@@ -8,7 +8,7 @@
     <link rel="preload" href="/fonts/IBMPlexSans-500-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/fonts/plex.css" />
     <style>
-      html, body, #root { margin: 0; min-height: 100%; background: #0b0a09; color: #f0ece6; }
+      html, body, #root { margin: 0; min-height: 100%; background: #08070a; color: #e8e4dc; }
       body {
         font: 13px/1.5 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
         -webkit-font-smoothing: antialiased;
@@ -32,38 +32,42 @@
       input[type='range']::-webkit-slider-runnable-track {
         height: 3px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.12);
+        background: rgba(232, 228, 220, 0.18);
       }
       input[type='range']::-webkit-slider-thumb {
         -webkit-appearance: none;
         appearance: none;
-        width: 13px;
-        height: 13px;
+        width: 11px;
+        height: 11px;
         margin-top: -4px;
-        border-radius: 50%;
-        background: #ded7cd;
+        /* Keskin köşe: yuvarlak kol tek başına kalan "yumuşak" detaydı. */
+        border-radius: 0;
+        background: #e8e4dc;
         border: none;
         box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
         transition: background 120ms ease;
       }
-      input[type='range']:hover::-webkit-slider-thumb { background: #f0ece6; }
-      input[type='range']:disabled::-webkit-slider-thumb { background: #5c564e; }
+      input[type='range']:hover::-webkit-slider-thumb { background: #ffffff; }
+      input[type='range']:disabled::-webkit-slider-thumb { background: #56524c; }
 
       input[type='checkbox'] {
         -webkit-appearance: none;
         appearance: none;
         width: 18px;
         height: 18px;
-        border-radius: 6px;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        background: #1c1a18;
+        border-radius: 0;
+        border: 1px solid rgba(232, 228, 220, 0.26);
+        background: transparent;
         cursor: pointer;
         position: relative;
         transition: background 120ms ease, border-color 120ms ease;
       }
+      /* Dolgu YOK: işaretli hâl kenar gücü + kemik tikle okunur. Dolgu
+         kehribardı ve ekrandaki altı ayrı yerden biriydi — vurgu her
+         yerdeyse vurgu yok. */
       input[type='checkbox']:checked {
-        background: #d9873f;
-        border-color: #d9873f;
+        background: transparent;
+        border-color: #e8e4dc;
       }
       input[type='checkbox']:checked::after {
         content: '';
@@ -72,7 +76,7 @@
         top: 2px;
         width: 4px;
         height: 9px;
-        border: solid #0b0a09;
+        border: solid #e8e4dc;
         border-width: 0 2px 2px 0;
         transform: rotate(45deg);
       }
@@ -80,22 +84,22 @@
       input[type='color'] {
         -webkit-appearance: none;
         appearance: none;
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        border-radius: 6px;
+        border: 1px solid rgba(232, 228, 220, 0.18);
+        border-radius: 0;
         background: transparent;
         cursor: pointer;
         padding: 0;
         height: 32px;
       }
       input[type='color']::-webkit-color-swatch-wrapper { padding: 4px; }
-      input[type='color']::-webkit-color-swatch { border: none; border-radius: 5px; }
+      input[type='color']::-webkit-color-swatch { border: none; border-radius: 0; }
 
       select, input[type='text'] {
         font: inherit;
-        color: #f0ece6;
-        background: #1c1a18;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        border-radius: 6px;
+        color: #e8e4dc;
+        background: #111016;
+        border: 1px solid rgba(232, 228, 220, 0.18);
+        border-radius: 0;
         padding: 8px 8px;
         min-height: 32px;
       }
@@ -106,16 +110,16 @@
          22-28 px. Inline stil veren bileşenler bunu zaten eziyor. */
       button {
         font: inherit;
-        color: #f0ece6;
-        background: #1c1a18;
-        border: 1px solid rgba(255, 255, 255, 0.10);
-        border-radius: 6px;
+        color: #a9a49a;
+        background: #111016;
+        border: 1px solid rgba(232, 228, 220, 0.18);
+        border-radius: 0;
         padding: 8px 8px;
         min-height: 32px;
         cursor: pointer;
         transition: background 120ms ease, border-color 120ms ease;
       }
-      button:hover:not(:disabled) { border-color: rgba(255, 255, 255, 0.20); }
+      button:hover:not(:disabled) { border-color: rgba(232, 228, 220, 0.30); color: #e8e4dc; }
       button:active:not(:disabled) { transform: translateY(1px); }
       button:disabled { opacity: 0.4; cursor: not-allowed; }
       .scene-hud-heading {
@@ -136,15 +140,15 @@
       .scene-hud :is(button, label:has(> input.gizli-dosya)):hover:not(:disabled),
       .scene-hud-settings > summary:hover,
       .scene-hud-advanced:not([open]):hover {
-        background: #1c1a18 !important;
+        background: #111016 !important;
       }
       .scene-hud button[aria-pressed='true'] {
-        color: #f0ece6 !important;
-        border-bottom-color: #d9873f !important;
+        color: #e8e4dc !important;
+        border-bottom-color: #e8e4dc !important;
       }
       .scene-hud-settings {
         max-width: 100%;
-        color: #a9a39a;
+        color: #a9a49a;
         font-size: 11px;
       }
       .scene-vision-controls {
@@ -189,12 +193,12 @@
         min-height: 24px;
         padding: 4px 8px;
         cursor: pointer;
-        color: #d4cec6;
+        color: #a9a49a;
         font-size: 12px;
         white-space: nowrap;
       }
       .scene-footer-tools > details[open] > summary {
-        color: #f5d8b4 !important;
+        color: #e8e4dc !important;
       }
       .scene-footer-tools > details > div {
         position: absolute;
@@ -207,20 +211,20 @@
         overflow: auto;
         box-sizing: border-box;
         padding: 12px;
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        border-radius: 10px;
-        background: #141311;
+        border: 1px solid rgba(232, 228, 220, 0.18);
+        border-radius: 0;
+        background: #0b0a0e;
       }
       .scene-footer-progress {
         grid-column: 1 / -1;
         pointer-events: auto;
       }
-      :focus-visible { outline: 2px solid #d9873f; outline-offset: 2px; }
+      :focus-visible { outline: 1px solid #e8e4dc; outline-offset: 2px; }
       /* Dosya seçiciler: input görsel olarak gizli ama KLAVYEYLE ODAKLANABİLİR (display:none Tab'dan çıkarırdı);
          odak halkası etiketin üstünde görünür, Enter/Space seçiciyi açar. */
       label:has(> input.gizli-dosya) { position: relative; }
       input.gizli-dosya { position: absolute; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
-      label:has(> input.gizli-dosya:focus-visible) { outline: 2px solid #d9873f; outline-offset: 2px; }
+      label:has(> input.gizli-dosya:focus-visible) { outline: 1px solid #e8e4dc; outline-offset: 2px; }
 
       /* Çalışma göstergesinin nabzı (tasarim-kurallari.md · Doherty). */
       @keyframes sc-nabiz {
@@ -231,11 +235,49 @@
         *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
       }
 
+      /* ── GREN + TARAMA ÇİZGİSİ ────────────────────────────────────────
+         Tuvalin DEĞİL tüm arayüzün üstünde. Sebep: doku yalnız render'ın
+         üstündeyken arayüz onun üstünde yüzen ayrı bir katman gibi duruyordu;
+         iki dünya tek ekranda. Doku her şeyi kapsayınca kontroller sahnenin
+         malzemesinden yapılmış gibi okunuyor.
+
+         Ölçüler panoda denendi: gren %14 (üstü metni yemeye başlıyor),
+         tarama çizgisi %10 (daha yükseği filtreye dönüşüyor, dokudan çıkıyor).
+         `pointer-events: none` — katman hiçbir tıklamayı yakalamaz.
+         Kapatmak için: <html class="gren-kapali">. */
+      body::after {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        pointer-events: none;
+        opacity: 0.14;
+        mix-blend-mode: overlay;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      body::before {
+        content: '';
+        position: fixed;
+        inset: 0;
+        z-index: 9998;
+        pointer-events: none;
+        opacity: 0.10;
+        background: repeating-linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.55) 0px,
+          rgba(0, 0, 0, 0.55) 1px,
+          transparent 1px,
+          transparent 3px
+        );
+      }
+      html.gren-kapali body::before,
+      html.gren-kapali body::after { display: none; }
+
       ::-webkit-scrollbar { width: 10px; height: 10px; }
       ::-webkit-scrollbar-track { background: transparent; }
       ::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.10);
-        border-radius: 999px;
+        background: rgba(232, 228, 220, 0.14);
+        border-radius: 0;
         border: 3px solid transparent;
         background-clip: content-box;
       }
