@@ -138,8 +138,11 @@ function decodeTouched(t) {
 }
 
 // ---- extract the pre-growRegion _refineLegacy from a pinned commit ----
-// 876be9e = last trainer.js before the growRegion patch (depth loss commit).
-const ONCEKI_COMMIT = '876be9e';
+// d5fabf6 = last trainer.js before the growRegion patch (depth loss commit).
+// Was pinned to 876be9e, a SHA that no longer exists in the published history
+// (lost to a rebase), so every fresh clone failed here with "invalid object
+// name". d5fabf6 is the same tree: the depth-loss commit, parent of 9423601.
+const ONCEKI_COMMIT = 'd5fabf6';
 const headSrc = execFileSync('git', ['show', `${ONCEKI_COMMIT}:src/vendor/splat.js/gs/trainer.js`], { cwd: repoRoot, encoding: 'utf8' });
 const startMarker = '  async _refineLegacy(rng = this.rand) {';
 const endMarker = '/** Cheap health probe:';

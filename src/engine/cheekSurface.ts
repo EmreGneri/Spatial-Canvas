@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { cheeks, matchProfile, measureProfile } from './reconstruction/faceProfile.ts';
-import bank from './reconstruction/faceProfiles.json';
+import bank from './reconstruction/faceProfiles.json' with { type: 'json' };
 import { PORTRAIT_POSITION } from './reconstruction/portraitAnatomy.ts';
 
 /** Project a conservative search area. Only extend colour from a connected

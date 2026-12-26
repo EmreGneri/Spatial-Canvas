@@ -152,8 +152,12 @@ assert.match(modSec, /\{on && \(\s*\n\s*<label title="salınım hızı"/,
 // Ve tersi: tanı kontrolleri GERÇEKTEN blokların içinde olmalı.
 // DÜĞMENİN KENDİSİ aranır, log mesajı değil: `say('nesne ayırma: ...')`
 // satırları dosyada daha yukarıda geçiyor ve düz metin araması onları buluyordu.
+// Etiket DEĞİL çağrı aranır: "nesne ayırma: {segment" etiketi "Tüm sahne"
+// olarak yeniden adlandırılınca bu test aylarca kırmızı kaldı ve kimse
+// görmedi. `toggleButton(segment,` düğmenin kendisidir ve yeniden
+// adlandırmadan etkilenmez; log satırlarında geçmez.
 for (const etiket of [
-  'nesne ayırma: {segment', 'maskeyi göster: {showMask', 'tracker: {trackerOn', '          video → 3B',
+  'toggleButton(segment,', 'maskeyi göster: {showMask', 'tracker: {trackerOn', '          video → 3B',
 ]) {
   assert.equal(gizlendiMi(etiket), true, `${etiket.trim()} sunumda hâlâ görünür`);
 }
