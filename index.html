@@ -215,6 +215,40 @@
         border-radius: 0;
         background: #0b0a0e;
       }
+      /* KAYNAK KAPISI — şeridin sol ucunda, yukarı açılır.
+         `.scene-footer-tools` sağa yaslı açılır; bu onun aynası. */
+      .scene-footer-source { position: relative; }
+      .scene-footer-source > summary { list-style: none; }
+      .scene-footer-source > summary::-webkit-details-marker { display: none; }
+      .scene-footer-source-panel {
+        position: absolute;
+        z-index: 3;
+        left: 0;
+        bottom: calc(100% + 8px);
+        width: max-content;
+        max-width: min(420px, calc(100vw - 16px));
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+        padding: 8px;
+        border: 1px solid rgba(232, 228, 220, 0.18);
+        background: #0b0a0e;
+      }
+      /* Menü satırları: insan sesi, sola yaslı, tam genişlik. */
+      .scene-footer-source-panel > :is(button, label) {
+        justify-content: flex-start;
+        text-align: left;
+        width: 100%;
+        border-color: transparent !important;
+        background: transparent !important;
+      }
+      .scene-footer-source-panel > :is(button, label):hover:not(:disabled) {
+        background: rgba(232, 228, 220, 0.07) !important;
+      }
+      .scene-footer-source-panel > span { display: none; }
+
       .scene-footer-progress {
         grid-column: 1 / -1;
         pointer-events: auto;

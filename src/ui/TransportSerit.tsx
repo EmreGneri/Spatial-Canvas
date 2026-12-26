@@ -23,6 +23,7 @@ export function TransportSerit({
   mod,
   modlar,
   cikti,
+  kaynak,
   ciktiKatlanir = false,
   desktop = false,
   advancedTools,
@@ -38,6 +39,16 @@ export function TransportSerit({
   modlar: ReactNode;
   /** Sağ blok: çıktı şeridi (ExportBar). */
   cikti: ReactNode;
+  /**
+   * Sol uç: KAYNAK kapısı (＋ Kaynak). Fotoğraf, video, kamera ve 3B eğit
+   * tek düğmenin arkasında.
+   *
+   * NEDEN KAPI: bu beş düğme üst barda yan yana duruyordu ve ilk ekranın
+   * en soğuk köşesini kaplıyordu — hiçbiri sahne yokken anlam taşımıyor,
+   * hepsi aynı ağırlıkta. Kapı arkasında TEK bir giriş noktası kalıyor;
+   * yetenek kaybolmuyor, yalnız ilk bakışta görünmüyor.
+   */
+  kaynak?: ReactNode;
   /**
    * Çıktı bloğunu TEK düğmenin arkasına katlar.
    *
@@ -72,6 +83,7 @@ export function TransportSerit({
     <div className={desktop ? 'scene-footer' : undefined} style={desktop ? { fontFamily: SANS, gap: bosluk.s } : serit}>
       <div className={desktop ? 'scene-footer-controls' : undefined} style={desktop ? { ...serit, maxWidth, gap: bosluk.xs } : { display: 'contents' }}>
       <div style={blok}>
+        {kaynak}
         <button
           type="button"
           onClick={oynatDurdur}

@@ -47,7 +47,7 @@ import { categorySignals, classifyCategory, faceHeightFraction, faceHeightFromWe
 import { useDarEkran } from './ui/useDarEkran';
 import { ACILIS_BOY, ACILIS_EN, ACILIS_NOTU, acilisDerinligi, BINALAR, GOK, KURE, UFUK_Y, ZEMIN } from './ui/acilisSahnesi';
 import { indirmeDinle, indirmeSifirla } from './indirmeIlerleme';
-import { birincilDugme, bosluk, cam, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
+import { birincilDugme, bosluk, cam, komut, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
 import { YetenekUyarisi } from './ui/YetenekUyarisi';
 import { Egitim3D } from './ui/Egitim3D';
 import { EgitimGrafik } from './ui/EgitimGrafik';
@@ -366,7 +366,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
    * ve hiçbir effect'e bağımlılık eklemez.
    */
   const [sunum] = useState(() => sunumAcikMi(window.location.search));
-  const kutuphaneAcik = libraryVisibility ?? (tamEkran && !sunum);
+  /**
+   * Preset kütüphanesi açılışta KAPALI.
+   *
+   * Masaüstünde varsayılan AÇIKTI: ölçüldü, ekranın ~%33'ünü kaplıyor ve
+   * sekiz kapağın sekizinde de "önizleme yok" yazıyordu — yani ilk izlenim,
+   * ekranın üçte biri yarım kalmış bir panel. Kapak üretimi kullanıcının
+   * kendi sahnesini gerektiriyor, o yüzden açılışta dolu olması mümkün
+   * değil. Kapalı başlar; "ileri araçlar → presetler" ile açılır.
+   */
+  const kutuphaneAcik = libraryVisibility ?? false;
   /** Soğuk açılış yalnız BİR KEZ tetiklenir. */
   const soganTetiklendi = useRef(false);
   // CapturePanel (hızlı 3B harita) kendi Depth Anything çıkarımını koşar —
@@ -2287,12 +2296,185 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     </div>
   );
 
+  /** Kullanıcı kendi görüntüsünü verdi mi? Açılıştaki sentetik sahne sayılmaz. */
+  const kendiKaynagiVar = !!videoDosya || cameraOn || !!egitimDosya || !!photoPreview;
+
+  /**
+   * KAYNAK KAPISI — fotoğraf · video · kamera · video→3B · 3B eğit.
+   *
+   * Bu beş düğme üst barda yan yana duruyordu. Hoca geri bildirimi
+   * (2026-10-23): "ne yapacağını bilemedi", "kontrolün çokluğu boğdu".
+   * Ölçüldü: ilk ekranda 54 görünür kontrol, kuralın (tasarim-kurallari.md,
+   * ≤12) dört katı. Hiçbiri KALDIRILMADI — hepsi tek kapının arkasında,
+   * şeridin sol ucunda, sahneye girişin olduğu yerde duruyor.
+   */
+  const kaynakKapisi = (
+    <details name={tamEkran ? 'desktop-scene-source' : undefined} className="scene-footer-source">
+      {/* Ekranda aynı anda TEK tam güçte komut olur. Açılışta sahne
+          sentetik — kullanıcı daha kendi görüntüsünü vermedi — ve ilk
+          hamle budur, o yüzden tam güçte. Kendi kaynağı gelince güç
+          "Dışa aktar"a geçer ve bu kapı sakin çerçeveye düşer. */}
+      <summary style={komut(kendiKaynagiVar ? 'sakin' : 'tam')}>＋ Kaynak</summary>
+      <div className="scene-footer-source-panel">
+        {/* KAYNAK */}
+        <button
+          style={toolButton}
+          disabled={busy || !!egitimDosya}
+          onClick={() => {
+            teardownSource();
+            setCameraOn(false);
+            engineRef.current!.mediaType = 'synthetic';
+            kaynakBelirle('sentetik');
+            void acilisSahne();
+          }}
+        >
+          {sunum ? 'örnek sahne' : 'sentetik görsel'}
+        </button>
+        {/* İLK HAMLE. Sunumda bu düğme tek DOLGU kontrolüdür: ziyaretçi
+            kendi fotoğrafını yüklemeden hiçbir şey anlam kazanmıyor, ama
+            düğme diğer yirmi kontrolle aynı ağırlıktaydı. */}
+        <label
+          style={{
+            ...(sunum ? birincilDugme() : toolButton),
+            display: 'inline-flex',
+            gap: 4,
+            alignItems: 'center',
+          }}
+          title="görsel ya da video seç (sürükle-bırak da çalışır)"
+        >
+          {sunum ? 'fotoğrafını yükle' : 'dosya…'}
+          <input
+            type="file"
+            accept="image/*,video/*"
+            disabled={busy || !!egitimDosya}
+            className="gizli-dosya"
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.click(); } }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Reset first: picking the same file again must fire onChange
+              // even when this attempt fails.
+              e.target.value = '';
+              if (file) void handleFile(file);
+            }}
+          />
+        </label>
+        {!sunum && (
+          <button style={toggleButton(cameraOn, '#357')} disabled={busy || !!egitimDosya} onClick={toggleCamera}>
+            {cameraOn ? 'kamerayı kapat' : 'kamera'}
+          </button>
+        )}
+        <span style={toolDivider} />
+        {/* ANALİZ */}
+        {!sunum && <button
+          style={toolButton}
+          disabled={busy || !!egitimDosya}
+          onClick={fuseVideoToSplat}
+          title="videodan keyframe yakala → flow + poz + füzyon → 3B splat sahnesi (Gün 7 kablosu)"
+        >
+          video → 3B
+        </button>}
+        {/* Video yüklenmeden ÇALIŞAMAZ. Sunumda devre dışı göstermek yerine
+            HİÇ çizilmez: ilk ekranda tıklanamayan bir düğme hem kontrol
+            sayısına giriyor hem "neden çalışmıyor" sorusu doğuruyor.
+            Video gelince kendiliğinden belirir — 3. vuruş kaybolmaz. */}
+        {(!sunum || !!videoDosya) && <button
+          style={toolButton}
+          disabled={busy || !videoDosya || !!egitimDosya || captureRunning}
+          onClick={() => {
+            // Canlı derinlik + tespit + eğitim aynı GPU'yu paylaşır; splat.js
+            // bizim GPU kuyruğumuzu bilmez. Kaynağı bırakmak canlı döngüleri
+            // durdurur, tracker kapanınca tespit de durur.
+            teardownSource();
+            setTrackerOn(false);
+            setEgitimDosya(videoDosya);
+            say(`3D eğitim başladı · ${videoDosya!.name}`);
+          }}
+          title={
+            captureRunning
+              ? 'hızlı 3B harita sürüyor; bitince eğitilebilir'
+              : videoDosya
+                ? 'videodan gerçek 3D Gaussian Splat eğit (WebGPU, birkaç dakika)'
+                : 'önce video yükle'
+          }
+        >
+          3D eğit
+        </button>}
+      </div>
+    </details>
+  );
+
   const advancedTools = !sunum && engine && (
         <details name={tamEkran ? 'desktop-scene-tools' : undefined} className={tamEkran ? 'scene-hud-advanced' : undefined} style={{ ...yuzey(1), padding: tamEkran ? '4px 8px' : bosluk.m, maxWidth: tamEkran ? desktopControlsWidth : 'min(960px, 100%)', boxSizing: 'border-box', width: tamEkran ? 'fit-content' : '100%', ...(tamEkran ? { alignSelf: 'flex-start', pointerEvents: 'auto' } as const : null) }}>
           <summary style={{ cursor: 'pointer', color: renk.metinSolgun, fontFamily: MONO, fontSize: 12 }}>
             ileri araçlar
           </summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+            {/* Raf ve görü denetimleri üst bardan buraya taşındı:
+                presetler · efektler · nesne ayırma · tracker · maske ·
+                sahne ayarları. Hiçbiri kaldırılmadı. */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+        <button
+          style={toggleButton(kutuphaneAcik, '#357')}
+          aria-pressed={kutuphaneAcik}
+          onClick={() => setLibraryVisibility(!kutuphaneAcik)}
+        >
+          presetler
+        </button>
+        <button
+          style={toggleButton(efektAcik, '#357')}
+          aria-pressed={efektAcik}
+          onClick={() => setEfektAcik((v) => !v)}
+        >
+          efektler
+        </button>
+        {!sunum && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
+              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
+              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
+            </button>
+            <button
+              style={toggleButton(trackerOn, '#357')}
+              aria-pressed={trackerOn}
+              disabled={busy}
+              onClick={() => setTrackerOn((on) => !on)}
+              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
+            >
+              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
+            </button>
+          </div>
+        )}
+        {!sunum && (
+          <details open={dar} style={dar ? { display: 'contents' } : undefined}>
+            <summary hidden={dar}>sahne ayarları</summary>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {import.meta.env.DEV && <a href="/bench/points.html" target="_blank" rel="noreferrer"
+              style={{ color: renk.metin, fontSize: 12 }}>nokta sayısı ölçümü</a>}
+            <button style={toggleButton(showMask, '#a53')} aria-pressed={showMask} disabled={busy} onClick={toggleMaskOverlay}>
+              maskeyi göster: {showMask ? 'AÇIK' : 'kapalı'}
+            </button>
+            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={useTextureColor}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setUseTextureColor(v);
+                  engineRef.current!.setUseTextureColor(v);
+                }}
+              />
+              orijinal renkler
+            </label>
+            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}
+              title="yüklenen videonun derinliğini arka planda hazırlar (kısa videolar kendiliğinden, uzunlar sorulduktan sonra)">
+              <input type="checkbox" checked={videoProcessing}
+                onChange={(e) => setVideoProcessingSetting(e.target.checked)} />
+              arka planda video işleme
+            </label>
+            </div>
+          </details>
+        )}
+            </div>
       {!sunum && engine && <NodeGraphEditor engine={engine} graphTick={graphTick} onRenderModeChange={changeMode} onParamsApplied={refreshPanel} />}
       {/* GÜN 6-7 (render şeridi): capture akışı + metrik paneli. İkisi de
           kendi durumunu tutar; Engine'e yalnızca imzalı API'den yazarlar
@@ -2394,103 +2576,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       <div style={{ display: 'contents', pointerEvents: 'auto' }}><YetenekUyarisi say={say} /></div>
 
       <div className={tamEkran && !sunum ? 'scene-hud' : undefined} style={{ display: 'flex', gap: tamEkran ? 4 : 8, alignItems: 'center', flexWrap: 'wrap', ...(tamEkran ? { alignSelf: 'flex-start', maxWidth: desktopControlsWidth, pointerEvents: 'auto' } as const : null) }}>
-        {/* KAYNAK */}
-        <button
-          style={toolButton}
-          disabled={busy || !!egitimDosya}
-          onClick={() => {
-            teardownSource();
-            setCameraOn(false);
-            engineRef.current!.mediaType = 'synthetic';
-            kaynakBelirle('sentetik');
-            void acilisSahne();
-          }}
-        >
-          {sunum ? 'örnek sahne' : 'sentetik görsel'}
-        </button>
-        {/* İLK HAMLE. Sunumda bu düğme tek DOLGU kontrolüdür: ziyaretçi
-            kendi fotoğrafını yüklemeden hiçbir şey anlam kazanmıyor, ama
-            düğme diğer yirmi kontrolle aynı ağırlıktaydı. */}
-        <label
-          style={{
-            ...(sunum ? birincilDugme() : toolButton),
-            display: 'inline-flex',
-            gap: 4,
-            alignItems: 'center',
-          }}
-          title="görsel ya da video seç (sürükle-bırak da çalışır)"
-        >
-          {sunum ? 'fotoğrafını yükle' : 'dosya…'}
-          <input
-            type="file"
-            accept="image/*,video/*"
-            disabled={busy || !!egitimDosya}
-            className="gizli-dosya"
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.click(); } }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              // Reset first: picking the same file again must fire onChange
-              // even when this attempt fails.
-              e.target.value = '';
-              if (file) void handleFile(file);
-            }}
-          />
-        </label>
-        {!sunum && (
-          <button style={toggleButton(cameraOn, '#357')} disabled={busy || !!egitimDosya} onClick={toggleCamera}>
-            {cameraOn ? 'kamerayı kapat' : 'kamera'}
-          </button>
-        )}
-        <span style={toolDivider} />
-        {/* ANALİZ */}
-        {!sunum && <button
-          style={toolButton}
-          disabled={busy || !!egitimDosya}
-          onClick={fuseVideoToSplat}
-          title="videodan keyframe yakala → flow + poz + füzyon → 3B splat sahnesi (Gün 7 kablosu)"
-        >
-          video → 3B
-        </button>}
-        {/* Video yüklenmeden ÇALIŞAMAZ. Sunumda devre dışı göstermek yerine
-            HİÇ çizilmez: ilk ekranda tıklanamayan bir düğme hem kontrol
-            sayısına giriyor hem "neden çalışmıyor" sorusu doğuruyor.
-            Video gelince kendiliğinden belirir — 3. vuruş kaybolmaz. */}
-        {(!sunum || !!videoDosya) && <button
-          style={toolButton}
-          disabled={busy || !videoDosya || !!egitimDosya || captureRunning}
-          onClick={() => {
-            // Canlı derinlik + tespit + eğitim aynı GPU'yu paylaşır; splat.js
-            // bizim GPU kuyruğumuzu bilmez. Kaynağı bırakmak canlı döngüleri
-            // durdurur, tracker kapanınca tespit de durur.
-            teardownSource();
-            setTrackerOn(false);
-            setEgitimDosya(videoDosya);
-            say(`3D eğitim başladı · ${videoDosya!.name}`);
-          }}
-          title={
-            captureRunning
-              ? 'hızlı 3B harita sürüyor; bitince eğitilebilir'
-              : videoDosya
-                ? 'videodan gerçek 3D Gaussian Splat eğit (WebGPU, birkaç dakika)'
-                : 'önce video yükle'
-          }
-        >
-          3D eğit
-        </button>}
-        <button
-          style={toggleButton(kutuphaneAcik, '#357')}
-          aria-pressed={kutuphaneAcik}
-          onClick={() => setLibraryVisibility(!kutuphaneAcik)}
-        >
-          presetler
-        </button>
-        <button
-          style={toggleButton(efektAcik, '#357')}
-          aria-pressed={efektAcik}
-          onClick={() => setEfektAcik((v) => !v)}
-        >
-          efektler
-        </button>
         {tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
           sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
         </span>}
@@ -2536,53 +2621,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             model {liveRates.model.toFixed(1)} Hz · akış {liveRates.flow.toFixed(1)} Hz
           </span>
         </>}
-        {!sunum && (
-          <div className={tamEkran ? 'scene-vision-controls' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
-              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
-              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
-            </button>
-            <button
-              style={toggleButton(trackerOn, '#357')}
-              aria-pressed={trackerOn}
-              disabled={busy}
-              onClick={() => setTrackerOn((on) => !on)}
-              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
-            >
-              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
-            </button>
-          </div>
-        )}
-        {!sunum && (
-          <details open={dar} className={tamEkran ? 'scene-hud-settings' : undefined} style={dar ? { display: 'contents' } : undefined}>
-            <summary hidden={dar}>sahne ayarları</summary>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            {import.meta.env.DEV && <a href="/bench/points.html" target="_blank" rel="noreferrer"
-              style={{ color: renk.metin, fontSize: 12 }}>nokta sayısı ölçümü</a>}
-            <button style={toggleButton(showMask, '#a53')} aria-pressed={showMask} disabled={busy} onClick={toggleMaskOverlay}>
-              maskeyi göster: {showMask ? 'AÇIK' : 'kapalı'}
-            </button>
-            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={useTextureColor}
-                onChange={(e) => {
-                  const v = e.target.checked;
-                  setUseTextureColor(v);
-                  engineRef.current!.setUseTextureColor(v);
-                }}
-              />
-              orijinal renkler
-            </label>
-            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}
-              title="yüklenen videonun derinliğini arka planda hazırlar (kısa videolar kendiliğinden, uzunlar sorulduktan sonra)">
-              <input type="checkbox" checked={videoProcessing}
-                onChange={(e) => setVideoProcessingSetting(e.target.checked)} />
-              arka planda video işleme
-            </label>
-            </div>
-          </details>
-        )}
         </div>
 
       {/* İpucu şeridi: eskiden butonların ARASINDAydı ve dar pencerede
@@ -2743,6 +2781,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             />
           }
           desktop={tamEkran}
+          kaynak={kaynakKapisi}
           advancedTools={tamEkran ? advancedTools : undefined}
           ciktiKatlanir={sunum}
           cikti={
