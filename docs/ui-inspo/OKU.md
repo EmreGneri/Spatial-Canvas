@@ -91,10 +91,17 @@ eleman aynı tonda bağırdığı için hiyerarşi kalmıyordu.
 | Makine sesi | durum, bölüm başlığı, kısayol, sayı, kelime işareti | Plex Mono · 9.5–10 px · büyük harf · 0.18em |
 | İnsan sesi | düğme, mod adı, ayar satırı, yönerge, menü | Plex Sans · 11.5–12.5 px · cümle düzeni · 0 aralık |
 
+Üçüncü bir sınıf var: **komut.** Birincil eylem — en çok iki kelime, ezberlenen sabit
+hedef, taranan bir metin değil alet üstündeki künye. Plex Mono · 10 px · büyük harf ·
+0.18em · **çerçeveli, asla dolgulu değil.** Ekranda aynı anda tek tam güçte çerçeve
+olur: sahne yokken `＋ KAYNAK`, sahne varken `DIŞA AKTAR`; diğeri %26 çerçeveye düşer.
+Dolu bone blok denendi ve atıldı — gren ve tarama çizgisiyle kurulmuş bir yüzeyde
+yabancı duruyor, her yerden attığımız jenerik düğmenin aynısı.
+
 6C'den değişenler: tuval halkaları kaldırıldı (eseri alet yapan tek hamle) · mod
-adları ve düğme etiketleri sans cümle düzenine geçti (Türkçe büyük harf İ/I sorunu
-da böylece gidiyor) · pasif kareler %60 → %82, kıl çizgi %14 → %18 · tarama çizgisi
-%22 → %10 · aktif kareye köşe çentiği eklendi, vurgu yalnız parlaklığa binmiyor.
+adları ve ikincil düğme etiketleri sans cümle düzenine geçti (Türkçe büyük harf İ/I
+sorunu da böylece gidiyor) · pasif kareler %60 → %82, kıl çizgi %14 → %18 · tarama
+çizgisi %22 → %10 · aktif kareye köşe çentiği eklendi, vurgu yalnız parlaklığa binmiyor.
 
 Değişmeyenler: bone `#E8E4DC` + kozmik siyah `#08070A` · hiç hue yok · keskin köşe,
 hap düğme yok · grain %14 · geniş aralıklı mono mikro etiketler · ekranda tek dolu düğme.

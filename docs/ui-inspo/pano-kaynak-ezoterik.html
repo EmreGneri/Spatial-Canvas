@@ -35,6 +35,12 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
   display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--bone2);font:500 12.5px var(--sans)}
 .btn.o{border-color:var(--line2);color:var(--bone)}
 .btn.s{background:var(--bone);color:var(--ink);font-weight:600}
+/* komut sinifi: birincil eylem — cerceveli, mono, buyuk harf */
+.cmd{height:34px;padding:0 16px;border:1px solid var(--bone);background:transparent;color:var(--bone);
+  font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;
+  display:flex;align-items:center;gap:8px;cursor:pointer}
+.cmd.q{border-color:rgba(232,228,220,.26);color:var(--bone2)}
+.cmd:disabled,.cmd.off{border-color:rgba(232,228,220,.14);color:#56524C}
 .strip{position:absolute;left:0;right:0;bottom:0;z-index:5;padding:0 22px 24px;display:flex;align-items:flex-end}
 .modes{margin:0 auto;display:flex;border:1px solid var(--line);background:rgba(8,7,10,.62);backdrop-filter:blur(20px)}
 .m{width:100px;padding:9px 8px 8px;text-align:center;position:relative;border-right:1px solid rgba(232,228,220,.09)}
@@ -66,10 +72,10 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
    <div class="wm">spatial canvas</div>
    <div class="mch" style="display:flex;align-items:center;gap:9px;color:var(--bone2)">
      <span style="width:6px;height:6px;border:1px solid var(--bone)"></span>FOTOĞRAF · 147K · 60FPS</div>
-   <div class="rt"><div class="btn">Paylaş</div><div class="btn s">Dışa aktar</div></div>
+   <div class="rt"><div class="btn">Paylaş</div><div class="cmd">Dışa aktar</div></div>
   </div>
   <div class="strip">
-   <div class="btn o" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px)">＋ Kaynak</div>
+   <div class="cmd q" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px)">＋ Kaynak</div>
    <div class="modes">
     <div class="m on"><i style="background:radial-gradient(circle at 30% 30%,#cfcabf 0,transparent 55%),#15141a;background-size:7px 7px"></i><span>Point Cloud</span></div>
     <div class="m"><i style="background:#0f0e13;font-family:var(--mono);font-size:7px;color:#817d88;line-height:1.1;padding:2px;overflow:hidden">@#%*+=-:.@#%*+=@#%</i><span>ASCII</span></div>
@@ -85,6 +91,7 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
  <div class="note" style="left:26px;top:306px"><b>Durum satırı mono kaldı</b> — onu makine yazıyor. Ses ayrımı burada: büyük harf mono = sistem konuşuyor.</div>
  <div class="note" style="left:1164px;top:146px"><b>Halkalar kaldırıldı.</b> Tuvali eser gibi gösteren asıl şey oydu. Opsiyonel "ritüel" anahtarı olarak kalabilir.</div>
  <div class="note" style="left:1164px;top:300px">Tarama çizgisi %22 → <b>%10</b>. Doku olarak kalıyor, filtre olmaktan çıkıyor.</div>
+ <div class="note" style="left:1164px;top:420px"><b>Dışa aktar 6C'deki hâline döndü:</b> dolu bone blok değil, çerçeveli mono komut. Dolu blok bu yüzeyde yabancı duruyordu.</div>
  <div class="note" style="left:26px;top:690px">Pasif kareler %60 → <b>%82</b>, kıl çizgi %14 → %18, pasif etiket <b>#A9A49A</b>. Aktif kare köşe çentikleriyle işaretli, sadece parlaklıkla değil.</div>
 </section>
 
@@ -98,7 +105,7 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
    <div class="wm">spatial canvas</div>
    <div class="mch" style="display:flex;align-items:center;gap:9px;color:var(--bone2)">
      <span style="width:6px;height:6px;border:1px solid var(--bone)"></span>FOTOĞRAF · 147K · 60FPS</div>
-   <div class="rt"><div class="btn">Paylaş</div><div class="btn s">Dışa aktar</div></div>
+   <div class="rt"><div class="btn">Paylaş</div><div class="cmd">Dışa aktar</div></div>
   </div>
 
   <!-- ileri paneli -->
@@ -139,7 +146,7 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
   </div>
 
   <div class="strip" style="right:286px">
-   <div class="btn o" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px);border-color:var(--bone);color:var(--bone)">＋ Kaynak</div>
+   <div class="cmd q" style="background:rgba(8,7,10,.55);backdrop-filter:blur(16px)">＋ Kaynak</div>
    <div class="modes">
     <div class="m on" style="width:88px"><i style="background:radial-gradient(circle at 30% 30%,#cfcabf 0,transparent 55%),#15141a;background-size:7px 7px"></i><span>Point Cloud</span></div>
     <div class="m" style="width:88px"><i style="background:#0f0e13;font-family:var(--mono);font-size:7px;color:#817d88;line-height:1.1;padding:2px;overflow:hidden">@#%*+=-:.@#%*+=</i><span>ASCII</span></div>
@@ -176,11 +183,11 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
 <!-- ─── 7C ─── -->
 <section class="board" id="z3" style="background:#08070A">
  <div class="bl"><b>7C · İki ses kuralı</b><span>6C'yi daraltmayan hâli · tek kural</span><i>makine mi yazdı, insan mı basacak</i></div>
- <div style="position:absolute;top:44px;left:0;right:0;bottom:0;padding:40px 54px;color:var(--bone)">
-  <div style="font:400 20px var(--sans);margin-bottom:8px;max-width:980px;line-height:1.4">
+ <div style="position:absolute;top:44px;left:0;right:0;bottom:0;padding:26px 54px;color:var(--bone)">
+  <div style="font:400 19px var(--sans);margin-bottom:7px;max-width:980px;line-height:1.4">
    Bir satır <b style="font-weight:600">mono–büyük harf–geniş aralık</b> olur, çünkü onu makine yazdı.
    İnsanın okuyup karar verdiği ya da bastığı her şey <b style="font-weight:600">sans, cümle düzeni</b> kalır.</div>
-  <div class="mch" style="margin-bottom:34px">6C bu ayrımı yapmıyordu — her şey mono-büyük harfti, o yüzden dar duruyordu</div>
+  <div class="mch" style="margin-bottom:22px">6C bu ayrımı yapmıyordu — her şey mono-büyük harfti, o yüzden dar duruyordu</div>
 
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line)">
    <div style="padding:22px 26px;border-right:1px solid var(--line)">
@@ -203,7 +210,22 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
    </div>
   </div>
 
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:44px;margin-top:34px">
+  <div style="margin-top:16px;border:1px solid var(--line);padding:17px 26px;display:flex;align-items:center;gap:34px">
+   <div style="flex:none">
+    <div class="mch" style="color:var(--bone);margin-bottom:5px">Komut</div>
+    <div style="font:400 11.5px var(--sans);color:var(--bone3)">Plex Mono · 10 px · büyük harf · 0.18em · çerçeveli</div>
+   </div>
+   <div style="display:flex;gap:14px;align-items:center">
+    <div class="cmd">Dışa aktar</div><div class="cmd q">＋ Kaynak</div><div class="cmd off">Dışa aktar</div>
+   </div>
+   <div style="font:400 11.5px var(--sans);color:var(--bone2);line-height:1.5;max-width:470px;margin-left:auto">
+    Üçüncü sınıf. <b style="font-weight:600">Yalnız birincil eylem</b>, en çok iki kelime, ezberlenen sabit hedef —
+    taranan bir metin değil, alet üstündeki künye. Ekranda aynı anda <b style="font-weight:600">tek tam güçte
+    çerçeve</b> olur: sahne yokken ＋ KAYNAK, sahne varken DIŞA AKTAR. Diğeri %26 çerçeveye düşer.
+    Dolgu hiçbir zaman kullanılmaz.</div>
+  </div>
+
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:44px;margin-top:22px">
    <div>
     <div class="mch" style="color:var(--bone);margin-bottom:14px">6C'den değişenler</div>
     <div class="ch"><em>−</em>Tuval halkaları kaldırıldı<u>eseri alet yapan tek hamle</u></div>
@@ -212,6 +234,7 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
     <div class="ch"><em>↑</em>Pasif %60 → %82 · kıl çizgi %14 → %18<u>okunabilirlik</u></div>
     <div class="ch"><em>↓</em>Tarama çizgisi %22 → %10<u>doku kalsın, filtre olmasın</u></div>
     <div class="ch"><em>+</em>Aktif kareye köşe çentiği<u>vurgu yalnız parlaklığa binmesin</u></div>
+    <div class="ch"><em>−</em>Dolu bone düğme kaldırıldı<u>6C'nin çerçeveli komutu geri geldi</u></div>
    </div>
    <div>
     <div class="mch" style="color:var(--bone);margin-bottom:14px">Değişmeyenler</div>
@@ -220,15 +243,15 @@ body{background:#030303;font-family:var(--sans);-webkit-font-smoothing:antialias
     <div class="ch"><em>=</em>Keskin köşe, hap düğme yok</div>
     <div class="ch"><em>=</em>Grain %14</div>
     <div class="ch"><em>=</em>Geniş aralıklı mono mikro etiketler</div>
-    <div class="ch"><em>=</em>Ekranda tek dolu düğme</div>
+    <div class="ch"><em>=</em>Ekranda tek vurgulu eylem</div>
    </div>
   </div>
  </div>
 </section>
 <style>
-.ex{display:flex;align-items:baseline;gap:18px;padding:11px 0;border-bottom:1px solid rgba(232,228,220,.08)}
+.ex{display:flex;align-items:baseline;gap:18px;padding:9px 0;border-bottom:1px solid rgba(232,228,220,.08)}
 .ex i{font-style:normal;font:400 9.5px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#56524C;min-width:102px}
-.ch{display:flex;align-items:baseline;gap:11px;font:400 12px var(--sans);color:var(--bone);padding:7px 0;line-height:1.4}
+.ch{display:flex;align-items:baseline;gap:11px;font:400 12px var(--sans);color:var(--bone);padding:5px 0;line-height:1.4}
 .ch em{font-style:normal;font-family:var(--mono);font-size:11px;color:var(--bone3);min-width:12px}
 .ch u{text-decoration:none;font:400 11px var(--sans);color:#6E6A63;margin-left:auto;text-align:right;max-width:210px}
 </style>
