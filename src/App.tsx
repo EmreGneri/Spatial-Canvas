@@ -38,7 +38,8 @@ import { TransportSerit } from './ui/TransportSerit';
 import { LiveVideoControls, type LiveVideoStats } from './ui/LiveVideoControls';
 import { liveGeometryAgeMs } from './ui/liveVideoStats';
 import { KutuphanePaneli } from './ui/KutuphanePaneli';
-import { kaynakBelirle } from './ui/presetOnizleme';
+import { kaynakBelirle, kaynakDinle } from './ui/presetOnizleme';
+import { modKapakCek, modKapaklariOku, modKapaklariUret } from './ui/modOnizleme';
 import { soganAcilisGerekliMi, sunumAcikMi } from './ui/sunumModu';
 import { applyRenderState, serializeRenderState } from './shaders/renderPreset';
 import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
@@ -2159,6 +2160,15 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   }, [sunum, engine, videoDosya, cameraOn, egitimDosya]);
 
   // Long-running controls call the latest mode handler through this ref.
+  /**
+   * MOD KAPAKLARI. Kapaklar kaynağa bağlı saklanır (presetOnizleme), o yüzden
+   * kaynak değişiminde buradan tazelenir; yoksa yeni sahnede eski karelerin
+   * durduğu görünür.
+   */
+  const [modKapaklar, setModKapaklar] = useState<Record<string, string>>(() => modKapaklariOku());
+  const [kapakUretiliyor, setKapakUretiliyor] = useState<string | null>(null);
+  useEffect(() => kaynakDinle(() => setModKapaklar(modKapaklariOku())), []);
+
   const changeModeRef = useRef<(m: RenderMode) => void>(() => {});
 
   function changeMode(next: RenderMode) {
@@ -2174,6 +2184,15 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     engine.setPointsMaterial(materials[next]);
     engine.selectRenderMode(next);
     modKaliteUygula(next);
+    /* Girilen modun kapağı kendiliğinden oluşur — preset kütüphanesindeki
+       kural. Bir kare beklenir: malzeme yeniden kurulurken alınan görüntü
+       bir önceki modu gösterir. */
+    window.setTimeout(() => {
+      const e = engineRef.current;
+      if (!e) return;
+      const yeni = modKapakCek(next, e.renderer.domElement, () => e.renderFrame());
+      if (yeni) setModKapaklar(yeni);
+    }, 140);
     // Reuse the accepted frame so paused video can build the newly selected representation.
     if (videoRef.current) videoDepthRefreshRef.current?.();
     setMode(next);
@@ -2413,6 +2432,35 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                 presetler · efektler · nesne ayırma · tracker · maske ·
                 sahne ayarları. Hiçbiri kaldırılmadı. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            {/* MOD KAPAKLARINI ÜRET. Altı modu gezip kare alır; sahne
+                geziyormuş gibi göründüğü için açılışta kendiliğinden
+                ÇALIŞMAZ (açılış sahnesinin kareleri zaten gömülü).
+                Kendi görselini yükleyen kullanıcı şeridi tek tıkla
+                kendi sahnesiyle doldurabilsin diye burada. */}
+            <button
+              type="button"
+              style={temaDugme(false)}
+              disabled={!engine || kapakUretiliyor !== null || busy}
+              title="altı modu sırayla gezip şeritteki kareleri bu sahneden üretir, sonra bu moda döner"
+              onClick={() => {
+                const e = engineRef.current;
+                if (!e) return;
+                void modKapaklariUret({
+                  modlar: ['points', 'ascii', 'neon', 'solid', 'splat', 'crystal'],
+                  aktif: mode,
+                  uygula: (m) => changeModeRef.current(m as RenderMode),
+                  canvas: e.renderer.domElement,
+                  renderFrame: () => e.renderFrame(),
+                  her: (m) => setKapakUretiliyor(m),
+                }).then((n) => {
+                  setKapakUretiliyor(null);
+                  setModKapaklar(modKapaklariOku());
+                  say(`${n} mod kapağı bu sahneden üretildi`);
+                });
+              }}
+            >
+              {kapakUretiliyor ? `kapak üretiliyor · ${kapakUretiliyor}` : '⟳ mod kapaklarını üret'}
+            </button>
             <button
               type="button"
               style={{ ...temaDugme(temizlemeAcik), opacity: engine.splatAvailable ? 1 : 0.45 }}
@@ -2785,6 +2833,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               engine={engine}
               mode={mode}
               sunum={sunum}
+              kapaklar={modKapaklar}
+              /* Gömülü kareler YALNIZ açılışın sentetik sahnesinde geçerli:
+                 başka kaynakta o kareler bu sahneyi temsil etmez. */
+              gomuluKapakKullan={!videoDosya && !cameraOn && !egitimDosya && !photoPreview}
               onChange={changeMode}
               onReset={() => { say('sıfırlandı: efektler, look ve kamera başlangıç değerlerinde (görsel korundu)'); refreshPanel(); }}
             />
