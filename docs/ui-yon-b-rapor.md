@@ -1,7 +1,7 @@
 # UI — Yön B uygulandı
 
-**Dal:** `claude/ui-inspo-179828736819367` · `main`'in 12 commit önünde · PR açılmadı
-**Durum:** `npm run verify` exit 0 (205 OK satırı), `tsc --noEmit` temiz
+**Dal:** `claude/ui-inspo-179828736819367` · `main`'in 13 commit önünde · PR açılmadı
+**Durum:** `npm run verify` exit 0 (206 OK satırı), `tsc --noEmit` temiz
 **Ekranlar:** `docs/ui-inspo/ekranlar/` · **karar notu:** `docs/ui-inspo/OKU.md`
 
 Pull edip `npm run verify` koşman, sonra birleştirme kararını vermen yeterli.
@@ -89,6 +89,24 @@ Kendi görselini yükleyen kullanıcı için `ileri araçlar`da "⟳ mod kapakla
 üret" var; kendiliğinden çalışmıyor, çünkü altı modu gezmek sahneyi
 rahatsız ediyor.
 
+### 3b. Preset kütüphanesi de aynı mekanizmayla doldu
+
+Kütüphane sekiz "önizleme yok" kutusuyla açılıyordu ve dolması kullanıcının
+kendi sahnesini gerektirdiği için ilk açılışta dolu olması **mümkün
+değildi**. Mod kapaklarının mekanizması aynen uygulandı: sekiz hazır
+preset'in açılış sahnesine uygulanmış gerçek kareleri basıldı
+(`scripts/bake-preset-onizleme.mjs` → `public/preset-onizleme/`, 23 KB).
+Ölçüldü: açılışta 0 yer tutucu, "üret" düğmesi de çıkmıyor.
+
+Ad eşlemesi üç yerde duruyor (`presets.ts`, `presetOnizleme.ts`, basma
+betiği) ve adlar Türkçe, " · " içeriyor — biri değişip öteki unutulursa kart
+sessizce yer tutucuya döner. `verify-preset-onizleme` üçünü karşılaştırıyor.
+
+Dört kaynak bayrağı artık tek yerde (`kendiKaynagiVar`): kaynak ve çıktı
+kapılarının komut gücü ile mod/preset kapaklarının geçerliliği oradan
+geliyor. Üç yere kopyalanmış koşul listesi, biri güncellenmeyince sessizce
+ayrışıyordu.
+
 ### 4. Hedef boyutu ve tek şerit
 
 `dugme()` 24 px'ten 32'ye döndü. O 24, "tuval ana odak, kontroller az yer
@@ -175,14 +193,15 @@ hâlde bloğu açan bir düğme bulunduğu.
 - `verify-komut-gucu` — iki komutun birbirinin tersi olduğunu tutuyor. Ayrı
   dosyalardalar, biri değişip öteki unutulursa ya iki tam güçte komut olur
   ya hiç.
+- `verify-preset-onizleme` — sekiz gömülü karenin var, dolu ve farklı
+  olduğunu, ad eşlemesinin üç yerde tuttuğunu doğruluyor.
 - `verify-dar-duzen` — çıktının katlı, tuvalin tabanlı, ipucu ve araçların
   tek kopya olduğunu tutuyor.
 
 ### Bilinen eksikler
 
-- Preset kapaklarındaki "önizleme yok" sorunu **duruyor**. Mod kapakları
-  için kurulan mekanizma (gömülü kare + kaynak başına depo) presetlere de
-  uygulanabilir, yapılmadı.
+- `public/preset-onizleme/` ve `public/mod-onizleme/` birlikte 50 KB; her
+  iki kapak takımı da yalnız açılış sahnesi için geçerli.
 - `scripts/bake-mod-onizleme.mjs` bir geliştirme aracı: Playwright istiyor
   ve `npm run verify` içinde çalışmıyor. Kareleri yeniden basmak gerekirse
   önce `npm run dev`, sonra `node scripts/bake-mod-onizleme.mjs`.

@@ -55,6 +55,32 @@ export function kaynakDinle(geriCagri: () => void): () => void {
   dinleyiciler.add(geriCagri);
   return () => dinleyiciler.delete(geriCagri);
 }
+/**
+ * AÇILIŞ SAHNESİNİN GÖMÜLÜ PRESET KAPAKLARI.
+ *
+ * Kütüphane sekiz "önizleme yok" kutusuyla açılıyordu ve dolması
+ * kullanıcının kendi sahnesini gerektirdiği için ilk açılışta dolu olması
+ * MÜMKÜN DEĞİLDİ. Açılış sahnesi her kullanıcıda birebir aynı olduğundan
+ * kapakları derleme zamanında gerçek motorla basıldı
+ * (scripts/bake-preset-onizleme.mjs) — uydurma değil, aynı sahnenin o
+ * preset uygulanmış gerçek görüntüsü.
+ *
+ * YALNIZ sentetik açılış sahnesinde kullanılır: kullanıcı kendi görselini
+ * yükleyince bu kareler o sahneyi temsil etmez, yer tutucuya dönülür.
+ * Eşleme AÇIK yazılır (ad Türkçe ve " · " içeriyor); basma betiği aynı
+ * listeyi tutar, verify-preset-onizleme ikisini karşılaştırır.
+ */
+export const GOMULU_PRESET_KAPAK: Record<string, string> = {
+  'kristal · buz': '/preset-onizleme/kristal-buz.jpg',
+  'kristal · obsidyen': '/preset-onizleme/kristal-obsidyen.jpg',
+  'kristal · prizma': '/preset-onizleme/kristal-prizma.jpg',
+  sis: '/preset-onizleme/sis.jpg',
+  negatif: '/preset-onizleme/negatif.jpg',
+  terminal: '/preset-onizleme/terminal.jpg',
+  'akış': '/preset-onizleme/akis.jpg',
+  iskelet: '/preset-onizleme/iskelet.jpg',
+};
+
 export const ONIZLEME_EN = 192;
 export const ONIZLEME_BOY = 120;
 

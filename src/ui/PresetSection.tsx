@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { BUILT_IN_PRESETS } from '../shaders/presets';
-import { kapakSil, kapakUret, kapakYaz, kapaklariOku, kaynakDinle, yerTutucu } from './presetOnizleme';
+import { GOMULU_PRESET_KAPAK, kapakSil, kapakUret, kapakYaz, kapaklariOku, kaynakDinle, yerTutucu } from './presetOnizleme';
 import { bosluk, dugme as temaDugme, renk, yaricap, yazi, yuzey } from './tema';
 import {
   applyRenderState,
@@ -87,6 +87,7 @@ export function PresetSection({
   activePreset,
   onBeforeApply,
   onPreviewing,
+  gomuluKapakKullan = false,
 }: {
   targets: RenderTargets;
   onApplied: () => void;
@@ -95,6 +96,12 @@ export function PresetSection({
   activePreset: string | null;
   onBeforeApply: (name: string) => void;
   onPreviewing: (previewing: boolean) => void;
+  /**
+   * Kaynak, açılışın sentetik sahnesi mi? Öyleyse üretilmiş kapağı olmayan
+   * hazır preset, o sahnenin GÖMÜLÜ gerçek karesini gösterir. Başka bir
+   * kaynakta kullanılmaz: o kareler o sahneyi temsil etmez.
+   */
+  gomuluKapakKullan?: boolean;
   /** Kapak üretmek için sahne. Verilmezse kütüphane yalnız yer tutucu gösterir. */
   sahne?: {
     canvas: HTMLCanvasElement;
@@ -123,7 +130,11 @@ export function PresetSection({
    * kendisi o eylemin yapılmadığının kanıtı. (Ölçüldü: düğme 26 boş
    * kartın altında, sayfa başından 1609 px aşağıdaydı — kimse bulamıyordu.)
    */
-  const eksikKapak = tumPresetler.reduce((n, p) => (kapaklar[p.name] ? n : n + 1), 0);
+  const kapakBul = (ad: string): string | undefined =>
+    kapaklar[ad] ?? (gomuluKapakKullan ? GOMULU_PRESET_KAPAK[ad] : undefined);
+  /* Gömülü karesi olan preset EKSİK SAYILMAZ: sayılsaydı açılışta kütüphane
+     dolu görünürken üstünde "8 kapağı bu sahneden üret" yazıyor olurdu. */
+  const eksikKapak = tumPresetler.reduce((n, p) => (kapakBul(p.name) ? n : n + 1), 0);
 
   function apply(state: RenderState, name: string) {
     onBeforeApply(name);
@@ -219,7 +230,7 @@ export function PresetSection({
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: bosluk.s }}>
         {gorunenler.map(({ name, state, hazir }) => {
-          const kapak = kapaklar[name];
+          const kapak = kapakBul(name);
           return (
             <div key={name} style={{ position: 'relative' }}>
               <button

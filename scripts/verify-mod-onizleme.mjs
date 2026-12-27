@@ -37,10 +37,16 @@ assert.match(kaynak, /const ONEK = 'mod:'/, 'mod kapakları ön eki yok — pres
 
 // 3 — gömülü kareler yalnız sentetik sahnede
 const app = readFileSync(new URL('src/App.tsx', kok), 'utf8');
-const m = app.match(/gomuluKapakKullan=\{([^}]*)\}/);
-assert.ok(m, 'gomuluKapakKullan App.tsx\'te bağlanmamış');
-for (const kosul of ['videoDosya', 'cameraOn', 'egitimDosya', 'photoPreview']) {
-  assert.ok(m[1].includes(kosul), `gömülü kareler ${kosul} durumunda da kullanılıyor — o sahneyi temsil etmiyorlar`);
+// Dört kaynak bayrağı tek yerde (kendiKaynagiVar) toplanıyor; onun dördünü
+// de saydığını verify-komut-gucu tutuyor. Burada bağlantının o bayrağa
+// yapıldığı aranır — kopyalanmış bir koşul listesi ikisinden biri
+// güncellenmeyince sessizce ayrışır.
+const baglantilar = app.match(/gomuluKapakKullan=\{([^}]*)\}/g) ?? [];
+assert.ok(baglantilar.length >= 2,
+  `gomuluKapakKullan ${baglantilar.length} yerde bağlı — mod şeridi ve preset kütüphanesi için ikisi de gerekli`);
+for (const b of baglantilar) {
+  assert.match(b, /\{!kendiKaynagiVar\}/,
+    `gömülü kareler kendiKaynagiVar'a bağlı değil: ${b}`);
 }
 
 // 4 — kapağı olmayan mod için uydurma yok

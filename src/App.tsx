@@ -2169,6 +2169,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   const [kapakUretiliyor, setKapakUretiliyor] = useState<string | null>(null);
   useEffect(() => kaynakDinle(() => setModKapaklar(modKapaklariOku())), []);
 
+  /**
+   * Kullanıcı kendi görüntüsünü verdi mi? Açılıştaki sentetik sahne sayılmaz.
+   * Üç yeri birden belirler: kaynak ve çıktı kapılarının komut gücü, ve
+   * gömülü mod/preset kapaklarının geçerliliği (o kareler yalnız açılış
+   * sahnesini temsil eder).
+   */
+  const kendiKaynagiVar = !!videoDosya || cameraOn || !!egitimDosya || !!photoPreview;
+
   const changeModeRef = useRef<(m: RenderMode) => void>(() => {});
 
   function changeMode(next: RenderMode) {
@@ -2269,6 +2277,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   const kutuphanePaneli = engine && (
     <div style={{ display: kutuphaneAcik ? 'contents' : 'none' }}>
     <KutuphanePaneli
+      /* Gömülü preset kapakları yalnız açılışın sentetik sahnesinde —
+         mod kapaklarıyla aynı koşul (kendiKaynagiVar'ın tersi). */
+      gomuluKapakKullan={!kendiKaynagiVar}
       targets={panelHedefleri()}
       desktop={tamEkran}
       onApplied={refreshPanel}
@@ -2314,9 +2325,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     />
     </div>
   );
-
-  /** Kullanıcı kendi görüntüsünü verdi mi? Açılıştaki sentetik sahne sayılmaz. */
-  const kendiKaynagiVar = !!videoDosya || cameraOn || !!egitimDosya || !!photoPreview;
 
   /**
    * KAYNAK KAPISI — fotoğraf · video · kamera · video→3B · 3B eğit.
@@ -2865,7 +2873,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               kapaklar={modKapaklar}
               /* Gömülü kareler YALNIZ açılışın sentetik sahnesinde geçerli:
                  başka kaynakta o kareler bu sahneyi temsil etmez. */
-              gomuluKapakKullan={!videoDosya && !cameraOn && !egitimDosya && !photoPreview}
+              gomuluKapakKullan={!kendiKaynagiVar}
               onChange={changeMode}
               onReset={() => { say('sıfırlandı: efektler, look ve kamera başlangıç değerlerinde (görsel korundu)'); refreshPanel(); }}
             />

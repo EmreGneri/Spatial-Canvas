@@ -11,6 +11,7 @@ export function KutuphanePaneli({
   activePreset,
   onBeforeApply,
   onUndo,
+  gomuluKapakKullan = false,
 }: {
   targets: RenderTargets;
   onApplied: () => void;
@@ -18,6 +19,8 @@ export function KutuphanePaneli({
   activePreset: string | null;
   onBeforeApply: (name: string) => void;
   onUndo: () => void;
+  /** Açılışın sentetik sahnesi mi? (PresetSection'a geçer.) */
+  gomuluKapakKullan?: boolean;
   sahne?: {
     canvas: HTMLCanvasElement;
     renderFrame: () => void;
@@ -47,6 +50,7 @@ export function KutuphanePaneli({
 
       <div style={{ overflowY: 'auto', display: 'grid', gap: bosluk.s, alignContent: 'start' }}>
         <PresetSection targets={targets} onApplied={onApplied} sahne={sahne} filtre={arama}
+          gomuluKapakKullan={gomuluKapakKullan}
           activePreset={activePreset} onBeforeApply={onBeforeApply} onPreviewing={setPreviewing} />
       </div>
     </section>
