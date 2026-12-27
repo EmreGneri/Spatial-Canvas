@@ -131,10 +131,17 @@ assert.equal(gizlendiMi('sentetik görsel'), false, 'sentetik görsel (1. vuruş
 
 // 1. ÇIKTI BLOĞU KATLANIR: PNG·WebM·5/10/20sn·PLY·imza·AR = 8 kontrol,
 //    hepsi kapanış vuruşuna ait. Katlanınca 8 → 1.
-assert.match(app, /ciktiKatlanir=\{sunum\}/, 'çıktı bloğu sunumda katlanmıyor');
+// Koşul eklenebilir (dar ekran da katlıyor), ama `sunum` HER ZAMAN
+//    katlamalı: başındaki `sunum ||` aranır, sonrası serbest.
+assert.match(app, /ciktiKatlanir=\{sunum(\s*\|\|[^}]*)?\}/, 'çıktı bloğu sunumda katlanmıyor');
 const serit = readFileSync(new URL('../src/ui/TransportSerit.tsx', import.meta.url), 'utf8');
 assert.match(serit, /ciktiKatlanir && !ciktiAcik \?/, 'TransportSerit katlama dalını uygulamıyor');
-assert.match(serit, /↓ çıktı/, 'katlanmış hâlde açma düğmesi yok — çıktı erişilemez olur');
+// Etikete değil DAVRANIŞA bakılır: katlı dalda bloğu açan bir düğme
+//    olmalı. Eskiden "↓ çıktı" metni aranıyordu; etiket "dışa aktar"a
+//    dönünce test kırıldı, oysa düğme yerindeydi.
+const katliDal = serit.slice(serit.indexOf('ciktiKatlanir && !ciktiAcik ?'));
+assert.match(katliDal.slice(0, 900), /onClick=\{\(\) => setCiktiAcik\(true\)\}/,
+  'katlanmış hâlde açma düğmesi yok — çıktı erişilemez olur');
 
 // 2. İLK HAMLE TEK DOLGU: ekranda birden fazla birincil düğme olursa
 //    hiçbiri birincil olmaz.

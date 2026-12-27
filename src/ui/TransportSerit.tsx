@@ -96,7 +96,7 @@ export function TransportSerit({
 
   return (
     <div className={desktop ? 'scene-footer' : undefined} style={desktop ? { fontFamily: SANS, gap: bosluk.s } : serit}>
-      {desktop && ipucu && <div className="scene-footer-hint">{ipucu}</div>}
+      {ipucu && <div className={desktop ? 'scene-footer-hint' : undefined} style={desktop ? undefined : { flexBasis: '100%', minWidth: 0, paddingLeft: 2 }}>{ipucu}</div>}
       {/* TEK ŞERİT. `maxWidth` masaüstünde 800 px'e sabitti ve kumandalar
           821 px'e çıkınca şerit ikiye bölünüyordu: üstte kaynak + duraklat,
           altta modlar. Yön B tek şerit öngörüyor. Sınır kalkınca blok
@@ -131,6 +131,11 @@ export function TransportSerit({
           alt alta diziyor, şerit 432 px yüksekliğe çıkıyordu (ölçüldü).
           `1 1 auto` ile blok kendi içeriğinden dar olmaz; sığmazsa şeridin
           kendi `flexWrap`'i devreye girer ve blok BÜTÜN olarak alt satıra iner. */}
+      {/* `minWidth: 0` DENENDİ VE KALDIRILDI. Flex ona sıfıra kadar küçülme
+          izni veriyordu: mod seçici 47 px'lik bir sütuna çöküp altı düğmeyi
+          alt alta diziyor, şerit 432 px yüksekliğe çıkıyordu (ölçüldü).
+          `1 1 auto` ile blok kendi içeriğinden dar olmaz; sığmazsa şeridin
+          kendi `flexWrap`'i devreye girer ve blok BÜTÜN olarak alt satıra iner. */}
       <div style={{ ...blok, flex: '1 1 auto' }}>{modlar}</div>
       </div>
 
@@ -144,18 +149,22 @@ export function TransportSerit({
         </div>
       ) : ciktiKatlanir && !ciktiAcik ? (
         <div style={blok}>
+          {/* Katlı çıktı da KOMUT: masaüstündeki kapıyla aynı sınıf, aynı
+              güç kuralı. Önce sıradan bir düğmeydi, yani dar ekranda
+              ekranda hiç tam güçte komut kalmıyordu. */}
           <button
             type="button"
-            style={dugme(false)}
+            style={komut(ciktiGucu)}
             title="PNG · WebM · PLY · AR"
             aria-expanded={false}
             onClick={() => setCiktiAcik(true)}
           >
-            ↓ çıktı
+            dışa aktar
           </button>
+          {advancedTools}
         </div>
       ) : (
-        <div style={blok}>{cikti}</div>
+        <div style={blok}>{cikti}{advancedTools}</div>
       )}
 
       {altSatir && <div className={desktop ? 'scene-footer-progress' : undefined} style={{ flexBasis: '100%', minWidth: 0 }}>{altSatir}</div>}

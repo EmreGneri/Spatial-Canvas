@@ -28,7 +28,7 @@ import { createNeonWireMaterial, NEON_PARAMS } from './shaders/neonWireMaterial'
 import { createSolidMaterial, SOLID_PARAMS } from './shaders/solidMaterial';
 import { createSplatMaterial, SPLAT_FLATTEN, SPLAT_PARAMS } from './shaders/splatMaterial';
 import { createCrystalMaterial, createCrystalSplatMaterial, CRYSTAL_PARAMS } from './shaders/crystalMaterial';
-import { ModeSelector, type RenderMode } from './ui/ModeSelector';
+import { ModeSelector, SahneAraclari, type RenderMode } from './ui/ModeSelector';
 import { CapturePanel } from './ui/CapturePanel';
 import { MetricsPanel } from './ui/MetricsPanel';
 import { NodeGraphEditor } from './ui/NodeGraphEditor';
@@ -2432,6 +2432,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                 presetler · efektler · nesne ayırma · tracker · maske ·
                 sahne ayarları. Hiçbiri kaldırılmadı. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            {/* SAHNE ARAÇLARI dar ekranda buraya taşınır: mod şeridi
+                telefonda zaten yatay kayıyor, araya üç kumanda daha
+                girince hangisinin mod hangisinin ayar olduğu okunmuyor. */}
+            {dar && engine && (
+              <SahneAraclari
+                engine={engine}
+                sunum={sunum}
+                onReset={() => { say('sıfırlandı: efektler, look ve kamera başlangıç değerlerinde (görsel korundu)'); refreshPanel(); }}
+              />
+            )}
             {/* MOD KAPAKLARINI ÜRET. Altı modu gezip kare alır; sahne
                 geziyormuş gibi göründüğü için açılışta kendiliğinden
                 ÇALIŞMAZ (açılış sahnesinin kareleri zaten gömülü).
@@ -2690,11 +2700,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         </>}
         </div>
 
-      {/* İpucu şeridi: eskiden butonların ARASINDAydı ve dar pencerede
-          kırpılıyordu — kendi satırına alındı. */}
-      {!tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk, marginTop: -4 }}>
-        sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
-      </span>}
+      {/* İPUCU ARTIK BURADA DEĞİL. Hem burada hem transport şeridinde
+          çiziliyordu; üstelik buradaki metin Shift ve hover'dan söz ediyor,
+          ikisi de dokunmatikte yok. Tek kopya TransportSerit'in `ipucu`
+          yuvasında ve ekrana göre sözleri değişiyor. */}
 
       {/* ÇALIŞMA ALANI — üç sütun: canvas · kütüphane (ince) · efektler.
           Göz soldan sağa akar: ne çizildiği → neyle çizileceği → nasıl
@@ -2741,6 +2750,17 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
            * sorunsuz. 300 px = üst bar + kaynak satırı + ipucu + transport.
            */
           ...(sunum ? { maxHeight: 'calc(100vh - 300px)' } : null),
+          /**
+           * TELEFONDA TABAN YÜKSEKLİK. 16/10 oranı yüksekliği GENİŞLİKTEN
+           * türetiyor: 390 px'lik telefonda tuval 366x229 oluyor, yani 844
+           * px'lik ekranın yalnız %27'si. Kumandaları kapıların arkasına
+           * almak bunu düzeltmiyor — boşalan dikey yer tuvale gitmiyor,
+           * çünkü yükseklik dikey boşluğa değil genişliğe bağlı.
+           * Taban yükseklikle sahne ekranın yarısını alır ve kadraj dikey
+           * cihazda dikey olur; Engine konteyneri okuduğu için kamera oranı
+           * kendiliğinden uyar.
+           */
+          ...(dar ? { minHeight: 'min(52vh, 440px)' } : null),
           background: '#000',
           borderRadius: yaricap.kart,
           // Çerçeve yerine iç gölge: sahne "kutuda" değil, gömülü durur.
@@ -2840,6 +2860,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               engine={engine}
               mode={mode}
               sunum={sunum}
+              dar={dar}
+              araclarAyri={dar}
               kapaklar={modKapaklar}
               /* Gömülü kareler YALNIZ açılışın sentetik sahnesinde geçerli:
                  başka kaynakta o kareler bu sahneyi temsil etmez. */
@@ -2850,13 +2872,22 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           }
           desktop={tamEkran}
           kaynak={kaynakKapisi}
-          ipucu={tamEkran
-            ? <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
-                sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
-              </span>
-            : undefined}
-          advancedTools={tamEkran ? advancedTools : undefined}
-          ciktiKatlanir={sunum}
+          /* DOKUNMATİKTE BAŞKA SÖZLER GEÇERLİ. Masaüstü ipucu Shift ve
+             hover'dan söz ediyor; ikisi de parmakla yok, yani telefonda
+             satırın yarısı yanlış. OrbitControls varsayılanı: tek parmak
+             döndürür, iki parmak yakınlaştırır. */
+          ipucu={
+            <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
+              {tamEkran
+                ? 'sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet'
+                : 'tek parmak = döndür · iki parmak = yakınlaştır'}
+            </span>
+          }
+          advancedTools={advancedTools}
+          /* Dar ekranda çıktı KATLI açılır: açık hâli PNG · boyut · WebM ·
+             üç süre · PLY · imza · AR = dokuz kumanda, tuvalin altındaki
+             bütün yeri yiyordu (ölçüldü: 390 px'te tuval 844'ün 229'u). */
+          ciktiKatlanir={sunum || dar}
           ciktiGucu={kendiKaynagiVar ? 'tam' : 'sakin'}
           cikti={
             <>
@@ -2924,7 +2955,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           eval raporu, preset yönetimi, kuvvet kolları, ham log. Sunum
           modunda MOUNT EDİLMEZ (ui/sunumModu.ts · SUNUM_DISI); mount
           edilmediği için kurulum maliyeti de oluşmaz. */}
-      {!tamEkran && advancedTools}
+      {/* `ileri araçlar` dar ekranda da transport şeridinde, `dışa aktar`
+          kapısının yanında. Burada ikinci kez çiziliyordu. */}
     </div>
   );
 }

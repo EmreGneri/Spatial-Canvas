@@ -15,16 +15,28 @@ const MODES: { id: RenderMode; label: string }[] = [
   { id: 'crystal', label: 'Crystal' },
 ];
 
-const rowStyle: CSSProperties = {
+/**
+ * Şerit SARAR, kaymaz.
+ *
+ * Yatay kaydırma (nowrap + overflowX) denendi ve KALDIRILDI: 390 px'te
+ * sayfayı 86 px taşırıyordu (tuval 464 px'e çıkıyordu), çünkü satırın
+ * min-content genişliği altı karenin toplamı ve üst kaplar ona göre
+ * büyüyor. Asıl mesele şu: kaydırmanın kazandırdığı dikey yer TUVALE
+ * GİTMİYOR — tuvalin yüksekliği en-boy oranıyla GENİŞLİKTEN türüyor, boşta
+ * kalan dikey yerden değil. Yani kazanç yalnız biraz daha az sayfa kaydırma
+ * olurdu; karşılığında taşma hatası geliyordu.
+ */
+function rowStyle(dar: boolean): CSSProperties {
+  return {
   display: 'flex',
   gap: 4,
   alignItems: 'center',
-  // Z3: satır sarmıyordu; telefonda 786 px'e uzayıp kadrajı taşırıyordu.
   flexWrap: 'wrap',
   maxWidth: '100%',
   fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, monospace',
   fontSize: 12,
-};
+  };
+}
 
 /**
  * Mod düğmeleri tema dilini kullanır (tasarim-kurallari.md · Fitts +
@@ -105,6 +117,8 @@ export function ModeSelector({
   mode,
   onChange,
   onReset,
+  dar = false,
+  araclarAyri = false,
   kapaklar,
   gomuluKapakKullan = false,
   sunum = false,
@@ -112,6 +126,16 @@ export function ModeSelector({
   engine: Engine;
   mode: RenderMode;
   onChange: (mode: RenderMode) => void;
+  /** Dar ekran: kare şeridi sarmaz, yatay kayar. */
+  dar?: boolean;
+  /**
+   * Sahne araçlarını (↺ · canlı · düz) BU satıra koyma — çağıran taraf
+   * SahneAraclari'yı kendi istediği yere koyar. Dar ekranda bunlar
+   * "ileri araçlar" kapısına giriyor: altı mod karesi zaten satırı
+   * dolduruyor, üç kumanda daha araya girince hangisinin mod hangisinin
+   * ayar olduğu okunmuyor.
+   */
+  araclarAyri?: boolean;
   /** Bu kaynakta üretilmiş mod kapakları (mod kimliği → dataURL). */
   kapaklar?: Record<string, string>;
   /**
@@ -130,7 +154,7 @@ export function ModeSelector({
   sunum?: boolean;
 }) {
   return (
-    <div style={rowStyle}>
+    <div style={rowStyle(dar)}>
 
       {MODES.map(({ id, label }) => (
         <ModKaresi
@@ -142,6 +166,23 @@ export function ModeSelector({
           onClick={() => onChange(id)}
         />
       ))}
+      {!araclarAyri && <SahneAraclari engine={engine} onReset={onReset} sunum={sunum} />}
+    </div>
+  );
+}
+
+
+/**
+ * SAHNE ARAÇLARI — sıfırla · canlı fotoğraf · düz video.
+ *
+ * Mod DEĞİL, sahne kumandası. Geniş ekranda mod şeridinin yanında durur;
+ * dar ekranda "ileri araçlar" kapısına taşınır (araclarAyri).
+ */
+export function SahneAraclari({ engine, onReset, sunum = false }: {
+  engine: Engine; onReset?: () => void; sunum?: boolean;
+}) {
+  return (
+    <>
       {/* SIFIRLA — efekt kollarıyla oynadıktan sonra başlangıç noktasına
           dönmenin tek yolu. Medyayı ve grafı SİLMEZ: yalnız render/pass/look/
           sim parametreleri ve kamera pozu başa döner (Engine.resetRenderParams
@@ -164,7 +205,7 @@ export function ModeSelector({
       </button>
       <LivePhotoControls engine={engine} />
       {!sunum && <FlatVideoToggle engine={engine} />}
-    </div>
+    </>
   );
 }
 
