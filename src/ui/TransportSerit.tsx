@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { bosluk, dugme, led, renk, SANS, yazi } from './tema';
+import { bosluk, dugme, komut, led, renk, SANS, yazi } from './tema';
 
 /**
  * TRANSPORT ŞERİDİ — sahnenin altındaki tek kumanda çubuğu.
@@ -24,6 +24,7 @@ export function TransportSerit({
   kaynak,
   ipucu,
   ciktiKatlanir = false,
+  ciktiGucu = 'sakin',
   desktop = false,
   advancedTools,
   araclar,
@@ -63,6 +64,15 @@ export function TransportSerit({
    * sayı 8'den 1'e iner, eylem bir tık uzakta kalır.
    */
   ciktiKatlanir?: boolean;
+  /**
+   * ÇIKTI KAPISININ GÜCÜ. Ekranda AYNI ANDA TEK tam güçte komut durur
+   * (tema.ts · komut). Açılışta o komut `＋ Kaynak`: elinde kendi görüntün
+   * yokken dışa aktarmanın sırası gelmemiştir. Kendi görüntün yüklenince
+   * ikisi yer değiştirir — kaynak sakin çerçeveye düşer, çıktı tam güce
+   * çıkar. Bu geçiş olmadan sahne geldiğinde ekranda hiç tam güçte komut
+   * kalmıyordu, yani "şimdi ne yapmalıyım" sorusunun görsel cevabı yoktu.
+   */
+  ciktiGucu?: 'tam' | 'sakin';
   desktop?: boolean;
   advancedTools?: ReactNode;
   /** Sol bloğa eklenen sahne araçları (splat temizleme düğmesi gibi). */
@@ -127,7 +137,7 @@ export function TransportSerit({
       {desktop ? (
         <div className="scene-footer-tools">
           <details name="desktop-scene-tools" className="scene-hud-export">
-            <summary>çıktı</summary>
+            <summary style={komut(ciktiGucu)}>dışa aktar</summary>
             <div style={blok}>{cikti}</div>
           </details>
           {advancedTools}

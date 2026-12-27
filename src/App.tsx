@@ -48,7 +48,7 @@ import { categorySignals, classifyCategory, faceHeightFraction, faceHeightFromWe
 import { useDarEkran } from './ui/useDarEkran';
 import { ACILIS_BOY, ACILIS_EN, ACILIS_NOTU, acilisDerinligi, BINALAR, GOK, KURE, UFUK_Y, ZEMIN } from './ui/acilisSahnesi';
 import { indirmeDinle, indirmeSifirla } from './indirmeIlerleme';
-import { birincilDugme, bosluk, cam, komut, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
+import { birincilDugme, bosluk, cam, komut, makineSesi, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
 import { YetenekUyarisi } from './ui/YetenekUyarisi';
 import { Egitim3D } from './ui/Egitim3D';
 import { EgitimGrafik } from './ui/EgitimGrafik';
@@ -2617,7 +2617,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           canlı durum (mod · kaynak · fps) sağda. Sürüm `package.json`'dan
           gelir (elle güncellenmez). */}
       <header className={tamEkran ? 'scene-hud-heading' : undefined} style={ustSerit(dar, tamEkran)}>
-        <span style={{ fontSize: tamEkran ? 13 : 15, fontWeight: 600, letterSpacing: 0.2 }}>spatial-canvas</span>
+        {/* KELİME İŞARETİ makine sesinde (tema.ts · makineSesi): ürünün adı
+            okunup karar verilen bir şey değil, ekranın künyesi. Kalın sans
+            olarak duruyordu, yani bir eylemmiş gibi.
+            BÜYÜK HARFE textTransform İLE ÇEVRİLMEZ: sayfanın dili tr, o
+            yüzden tarayıcı "i" harfini "İ" yapıyor ve ad "SPATİAL" diye
+            yazılıyordu. Küçük harf bırakıldı — bir ad, taranan bir etiket
+            değil; aralık ve mono zaten makine sesini veriyor. */}
+          <span style={{ ...makineSesi(tamEkran ? 11 : 12), textTransform: 'none', color: renk.metinSolgun }}>spatial-canvas</span>
         <span style={{ fontFamily: MONO, fontSize: 10, color: renk.metinSilik, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}>
           v{__APP_VERSION__}
         </span>
@@ -2850,6 +2857,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             : undefined}
           advancedTools={tamEkran ? advancedTools : undefined}
           ciktiKatlanir={sunum}
+          ciktiGucu={kendiKaynagiVar ? 'tam' : 'sakin'}
           cikti={
             <>
               <ExportBar engine={engine} say={say} preparing={busy || photoPreview} />
