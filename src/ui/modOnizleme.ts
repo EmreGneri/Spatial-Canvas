@@ -2,7 +2,7 @@
  * MOD ÖNİZLEMELERİ — şerittteki altı modun kapakları.
  *
  * NEDEN: mod şeridi altı düz kelimeydi (Point Cloud · ASCII · Neon · Solid ·
- * Splat · Crystal). Hoca geri bildirimi (2026-10-23) "ne yapacağını bilemedi"
+ * Splat · Crystal). Sunum geri bildirimi "ne yapacağını bilemedi"
  * idi; bir modun ne yaptığını adından bilmek, o modu daha önce görmüş olmayı
  * gerektiriyor. Kare gösterince seçim okumaya değil bakmaya dayanıyor.
  *
