@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
+import { bosluk, dugme, led, renk, SANS, yazi } from './tema';
 
 /**
  * TRANSPORT ŞERİDİ — sahnenin altındaki tek kumanda çubuğu.
@@ -9,7 +9,7 @@ import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
  * etkilediği okunmuyordu. Referans arayüzdeki gibi hepsi tek şeritte toplandı
  * ve ROL'e göre ayrıldı:
  *
- *   sol   — sahnenin durumu (oynat/duraklat, fps)
+ *   sol   — kaynak kapısı + sahnenin durumu (oynat/duraklat)
  *   orta  — ne çizildiği (render modu)
  *   sağ   — ne dışarı çıktığı (PNG · WebM · PLY)
  *
@@ -19,11 +19,10 @@ import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
 export function TransportSerit({
   engine,
   maxWidth,
-  fps,
-  mod,
   modlar,
   cikti,
   kaynak,
+  ipucu,
   ciktiKatlanir = false,
   desktop = false,
   advancedTools,
@@ -32,9 +31,6 @@ export function TransportSerit({
 }: {
   engine: { setSuspended: (s: boolean) => void } | null;
   maxWidth?: CSSProperties['maxWidth'];
-  fps: number;
-  /** Aktif render modunun adı — sol blokta durum olarak da görünür. */
-  mod: string;
   /** Orta blok: mod seçici (ModeSelector). */
   modlar: ReactNode;
   /** Sağ blok: çıktı şeridi (ExportBar). */
@@ -49,6 +45,15 @@ export function TransportSerit({
    * yetenek kaybolmuyor, yalnız ilk bakışta görünmüyor.
    */
   kaynak?: ReactNode;
+  /**
+   * Şeridin ÜSTÜNDE, tam genişlikte tek satır yönerge
+   * ("sürükle-bırak · tıkla-döndür …").
+   *
+   * NEDEN BURADA: araç çubuğu kapıların arkasına taşınınca bu satır üst
+   * solda, uyarı bandının altında, hiçbir şeyin yanında asılı kaldı.
+   * Anlattığı şey sahnenin kumandası, o yüzden kumandanın yanına geldi.
+   */
+  ipucu?: ReactNode;
   /**
    * Çıktı bloğunu TEK düğmenin arkasına katlar.
    *
@@ -81,7 +86,13 @@ export function TransportSerit({
 
   return (
     <div className={desktop ? 'scene-footer' : undefined} style={desktop ? { fontFamily: SANS, gap: bosluk.s } : serit}>
-      <div className={desktop ? 'scene-footer-controls' : undefined} style={desktop ? { ...serit, maxWidth, gap: bosluk.xs } : { display: 'contents' }}>
+      {desktop && ipucu && <div className="scene-footer-hint">{ipucu}</div>}
+      {/* TEK ŞERİT. `maxWidth` masaüstünde 800 px'e sabitti ve kumandalar
+          821 px'e çıkınca şerit ikiye bölünüyordu: üstte kaynak + duraklat,
+          altta modlar. Yön B tek şerit öngörüyor. Sınır kalkınca blok
+          grid'in kendi 1fr sütununu (1440'ta ~1220 px) kullanıyor; sığmazsa
+          `flexWrap` yine devreye girer, yani dar ekranda davranış aynı. */}
+      <div className={desktop ? 'scene-footer-controls' : undefined} style={desktop ? { ...serit, maxWidth: maxWidth ?? '100%', gap: bosluk.s } : { display: 'contents' }}>
       <div style={blok}>
         {kaynak}
         <button
@@ -93,14 +104,14 @@ export function TransportSerit({
         >
           {durdu ? '▶' : '❚❚'}
         </button>
+        {/* DURUM YALNIZ DURAKLATILMIŞKEN. Mod adı ve fps üst barda zaten
+            yazıyor; şeritte ikinci kez göstermek ~130 px yiyordu ve şeridi
+            1100 px'in altında ikinci satıra düşürüyordu. Duraklatma ise
+            üst barda görünmez, o yüzden burada kalıyor: LED her zaman,
+            etiket yalnız duraklatılmışken. */}
         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <span style={led(!durdu, durdu ? renk.uyari : renk.iyi)} />
-          <span style={{ fontSize: yazi.kucuk, color: renk.metinSolgun }}>
-            {durdu ? 'duraklatıldı' : mod}
-          </span>
-        </span>
-        <span style={{ fontFamily: MONO, fontSize: yazi.kucuk, color: fps >= 30 ? renk.metinSolgun : renk.uyari }}>
-          {durdu ? '—' : `${fps} fps`}
+          {durdu && <span style={{ fontSize: yazi.kucuk, color: renk.metinSolgun }}>duraklatıldı</span>}
         </span>
         {araclar}
       </div>

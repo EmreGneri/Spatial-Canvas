@@ -2405,7 +2405,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
 
   const advancedTools = !sunum && engine && (
         <details name={tamEkran ? 'desktop-scene-tools' : undefined} className={tamEkran ? 'scene-hud-advanced' : undefined} style={{ ...yuzey(1), padding: tamEkran ? '4px 8px' : bosluk.m, maxWidth: tamEkran ? desktopControlsWidth : 'min(960px, 100%)', boxSizing: 'border-box', width: tamEkran ? 'fit-content' : '100%', ...(tamEkran ? { alignSelf: 'flex-start', pointerEvents: 'auto' } as const : null) }}>
-          <summary style={{ cursor: 'pointer', color: renk.metinSolgun, fontFamily: MONO, fontSize: 12 }}>
+          <summary style={{ cursor: 'pointer', color: renk.metinSolgun, fontFamily: MONO, fontSize: 12, minHeight: 32, display: 'flex', alignItems: 'center' }}>
             ileri araçlar
           </summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
@@ -2413,6 +2413,21 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                 presetler · efektler · nesne ayırma · tracker · maske ·
                 sahne ayarları. Hiçbiri kaldırılmadı. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <button
+              type="button"
+              style={{ ...temaDugme(temizlemeAcik), opacity: engine.splatAvailable ? 1 : 0.45 }}
+              disabled={!engine.splatAvailable || !!egitimDosya}
+              aria-pressed={temizlemeAcik}
+              title={engine.splatAvailable
+                ? 'boşlukta kalan parçacıkları elle seçip sil (geri alınabilir)'
+                : 'splat sahnesi yok; önce splat modu ya da füzyon gerekiyor'}
+              onClick={() => setTemizlemeAcik((v) => !v)}
+            >
+              {/* ⌫ (backspace) KALDIRILDI: 11 px'te okunmuyor, kullanıcı onu
+                  "fırça" sandı ve düğmenin neyi temizlediği anlaşılmadı.
+                  Etiket artık NESNEYİ söylüyor; glif tahmine bırakmıyor. */}
+              artıkları temizle
+            </button>
         <button
           style={toggleButton(kutuphaneAcik, '#357')}
           aria-pressed={kutuphaneAcik}
@@ -2576,9 +2591,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       <div style={{ display: 'contents', pointerEvents: 'auto' }}><YetenekUyarisi say={say} /></div>
 
       <div className={tamEkran && !sunum ? 'scene-hud' : undefined} style={{ display: 'flex', gap: tamEkran ? 4 : 8, alignItems: 'center', flexWrap: 'wrap', ...(tamEkran ? { alignSelf: 'flex-start', maxWidth: desktopControlsWidth, pointerEvents: 'auto' } as const : null) }}>
-        {tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
-          sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
-        </span>}
         {playbackVideo && <LiveVideoControls video={playbackVideo} stats={liveStats} onError={say} />}
         {!!videoDosya && videoPreparationAsk && <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <span>uzun video ({(videoPreparationAsk.video.duration / 60).toFixed(1)} dk): derinlik arka planda hazırlansın mı? tahmini ~{Math.ceil(videoPreparationAsk.estimate / 60)} dk</span>
@@ -2768,9 +2780,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         <div className={tamEkran ? 'scene-hud' : undefined} style={{ ...(tamEkran ? { gridColumn: '1 / -1', gridRow: 2, minWidth: 0 } : { display: 'contents' }), pointerEvents: tamEkran ? 'none' : 'auto' }}>
         <TransportSerit
           engine={engine}
-          maxWidth={tamEkran ? desktopControlsWidth : undefined}
-          fps={fps}
-          mod={mode}
           modlar={
             <ModeSelector
               engine={engine}
@@ -2782,6 +2791,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           }
           desktop={tamEkran}
           kaynak={kaynakKapisi}
+          ipucu={tamEkran
+            ? <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
+                sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
+              </span>
+            : undefined}
           advancedTools={tamEkran ? advancedTools : undefined}
           ciktiKatlanir={sunum}
           cikti={
@@ -2791,23 +2805,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                   taşıyan işlemler burada toplanır (PNG · WebM · PLY · AR). */}
               <ArDugmesi engine={engine} sahneVar={!egitimDosya} say={say} />
             </>
-          }
-          araclar={
-            <button
-              type="button"
-              style={{ ...temaDugme(temizlemeAcik), opacity: engine.splatAvailable ? 1 : 0.45 }}
-              disabled={!engine.splatAvailable || !!egitimDosya}
-              aria-pressed={temizlemeAcik}
-              title={engine.splatAvailable
-                ? 'boşlukta kalan parçacıkları elle seçip sil (geri alınabilir)'
-                : 'splat sahnesi yok; önce splat modu ya da füzyon gerekiyor'}
-              onClick={() => setTemizlemeAcik((v) => !v)}
-            >
-              {/* ⌫ (backspace) KALDIRILDI: 11 px'te okunmuyor, kullanıcı onu
-                  "fırça" sandı ve düğmenin neyi temizlediği anlaşılmadı.
-                  Etiket artık NESNEYİ söylüyor; glif tahmine bırakmıyor. */}
-              artıkları temizle
-            </button>
           }
           altSatir={egitimDosya
             ? <EgitimGrafik seri={egitimSeri} hedefIter={egitimHedef} bitti={egitimBitti} />

@@ -164,8 +164,11 @@
       .scene-hud-settings > summary {
         box-sizing: border-box;
         width: fit-content;
-        min-height: 24px;
-        padding: 4px 6px;
+        /* Fitts eşiği: 24 px'ti, ölçümde eşiğin altına düşen 13 kontrolden biriydi. */
+        min-height: 32px;
+        display: flex;
+        align-items: center;
+        padding: 0 8px;
         cursor: pointer;
       }
       .scene-footer {
@@ -190,8 +193,10 @@
       }
       .scene-footer-tools > details > summary {
         box-sizing: border-box;
-        min-height: 24px;
-        padding: 4px 8px;
+        min-height: 32px;
+        display: flex;
+        align-items: center;
+        padding: 0 10px;
         cursor: pointer;
         color: #a9a49a;
         font-size: 12px;
@@ -249,6 +254,12 @@
       }
       .scene-footer-source-panel > span { display: none; }
 
+      /* Yönerge satırı: şeridin üstünde, tam genişlikte, tıklanamaz. */
+      .scene-footer-hint {
+        grid-column: 1 / -1;
+        pointer-events: none;
+        padding-left: 2px;
+      }
       .scene-footer-progress {
         grid-column: 1 / -1;
         pointer-events: auto;

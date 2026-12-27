@@ -211,11 +211,21 @@ export function insanSesi(boyut: number = yazi.govde): CSSProperties {
  */
 export function dugme(etkin = false): CSSProperties {
   return {
-    ...insanSesi(yazi.kucuk),
+    ...insanSesi(yazi.govde),
     fontWeight: 500,
     lineHeight: 1,
-    minHeight: 24,
-    padding: '4px 8px',
+    /**
+     * 32 px — tasarim-kurallari.md · Fitts. Bir ara 24'e indirilmişti
+     * ("tuval ana odak, kontroller az yer kaplasın"); ölçüldü, 1440x900'de
+     * görünür 15 kontrolün 13'ü eşiğin altına düşmüştü, 390 px'te 23'ün 22'si.
+     * Kuralı bozan gerekçe artık geçersiz: kontroller zaten iki kapının
+     * arkasında, ekranda kalan azınlık büyük olabilir.
+     */
+    minHeight: 32,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '0 10px',
     borderRadius: yaricap.kontrol,
     borderWidth: 1,
     borderStyle: 'solid',

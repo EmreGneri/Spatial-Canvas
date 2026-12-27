@@ -198,7 +198,7 @@ export function ExportBar({ engine, say, preparing = false }: { engine: Engine |
         PLY
       </button>
 
-      <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', cursor: 'pointer' }} title="çıktının köşesine küçük proje imzası ekle">
+      <label style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 32, padding: '0 4px', color: renk.metinSolgun, fontSize: yazi.kucuk, cursor: 'pointer' }} title="çıktının köşesine küçük proje imzası ekle">
         <input type="checkbox" checked={imza} disabled={mesgul} onChange={(e) => setImza(e.target.checked)} />
         imza
       </label>
@@ -261,10 +261,15 @@ function sureDugmesi(secili: boolean): CSSProperties {
   return {
     fontFamily: SANS,
     fontSize: yazi.kucuk,
-    minHeight: 24,
-    padding: '4px 6px',
+    /* Fitts eşiği (tasarim-kurallari.md): 24 px'ti, ölçümde eşiğin altındaki
+       altı hedeften üçü bunlardı. */
+    minHeight: 32,
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '0 8px',
     background: secili ? renk.vurguSakin : 'transparent',
-    color: secili ? '#f5d8b4' : renk.metinSilik,
+    /* Kehribar kalktı: palette hue yok, seçili hâl değerle ayrışır. */
+    color: secili ? renk.metin : renk.metinSilik,
     borderWidth: 0,
     borderRadius: yaricap.kontrol,
     cursor: secili ? 'default' : 'pointer',
