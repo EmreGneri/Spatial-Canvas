@@ -2177,6 +2177,47 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
    */
   const kendiKaynagiVar = !!videoDosya || cameraOn || !!egitimDosya || !!photoPreview;
 
+  /**
+   * ŞERİTTE KALAN ARAÇLAR — efektler · nesne ayırma · tracker.
+   *
+   * Yön B hepsini "ileri araçlar"ın arkasına almıştı; Emre bunların
+   * kapıda kalmamasını istedi: nesne ayırma günlük kullanılan bir şey ve
+   * tracker'ın açık olduğu ekranda görünmeli. Preset kütüphanesi ve sahne
+   * ayarları kapıda kalıyor — bunlar üçü gibi her oturumda dokunulan
+   * şeyler değil.
+   *
+   * Sunumda nesne ayırma ve tracker MOUNT EDİLMEZ (verify-sunum-modu):
+   * tracker HUD'u zaten sunum dışı, kumandası ekranda durmamalı.
+   */
+  const seritAraclari = (
+    <>
+      <button
+        style={toggleButton(efektAcik, '#357')}
+        aria-pressed={efektAcik}
+        onClick={() => setEfektAcik((v) => !v)}
+      >
+        efektler
+      </button>
+      {!sunum && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
+            title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
+            {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
+          </button>
+          <button
+            style={toggleButton(trackerOn, '#357')}
+            aria-pressed={trackerOn}
+            disabled={busy}
+            onClick={() => setTrackerOn((on) => !on)}
+            title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
+          >
+            tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   const changeModeRef = useRef<(m: RenderMode) => void>(() => {});
 
   function changeMode(next: RenderMode) {
@@ -2501,30 +2542,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         >
           presetler
         </button>
-        <button
-          style={toggleButton(efektAcik, '#357')}
-          aria-pressed={efektAcik}
-          onClick={() => setEfektAcik((v) => !v)}
-        >
-          efektler
-        </button>
-        {!sunum && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
-              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
-              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
-            </button>
-            <button
-              style={toggleButton(trackerOn, '#357')}
-              aria-pressed={trackerOn}
-              disabled={busy}
-              onClick={() => setTrackerOn((on) => !on)}
-              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
-            >
-              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
-            </button>
-          </div>
-        )}
         {!sunum && (
           <details open={dar} style={dar ? { display: 'contents' } : undefined}>
             <summary hidden={dar}>sahne ayarları</summary>
@@ -2892,6 +2909,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             </span>
           }
           advancedTools={advancedTools}
+          araclar={seritAraclari}
           /* Dar ekranda çıktı KATLI açılır: açık hâli PNG · boyut · WebM ·
              üç süre · PLY · imza · AR = dokuz kumanda, tuvalin altındaki
              bütün yeri yiyordu (ölçüldü: 390 px'te tuval 844'ün 229'u). */
