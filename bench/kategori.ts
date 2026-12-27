@@ -5,7 +5,7 @@
 import { segmentForeground } from '../src/engine/reconstruction/segmentation.ts';
 import { yuzNoktalari } from '../src/engine/vision/yuzTespit.ts';
 import { maskeKarariniVer } from '../src/ui/maskeKarari.ts';
-import { categorySignals, faceHeightFraction, headCropFaceHeight } from '../src/ui/category.ts';
+import { categorySignals, faceHeightFraction, headCropFace } from '../src/ui/category.ts';
 
 declare global {
   interface Window {
@@ -38,7 +38,8 @@ window.__kategoriBaslat = async (urls) => {
       const accepted = karar.tip === 'kullan';
       const yuz = await yuzNoktalari(im);
       // App ile aynı sıra: tüm kare → (yüz yoksa ve maske kabul edildiyse) baş kırpığı.
-      const kirpik = !yuz && accepted ? await headCropFaceHeight(im, mask, yuzNoktalari) : null;
+      const kirpikYuz = !yuz && accepted ? await headCropFace(im, mask, yuzNoktalari) : null;
+      const kirpik = kirpikYuz && faceHeightFraction(kirpikYuz.noktalar);
       const sinyal = categorySignals(im, {
         mask, maskCoverage: oran, maskMainComponent: tekParca, maskAccepted: accepted,
         faceHeight: yuz ? faceHeightFraction(yuz.noktalar) : kirpik,

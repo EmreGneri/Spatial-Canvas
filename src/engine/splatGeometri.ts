@@ -49,6 +49,22 @@ function stabilizedNormal(nx: number, ny: number, out: Float32Array, o: number) 
 }
 
 /**
+ * Places a photo's flat grid on the rays of a camera at (0, 0, distance), as the point shader does: the
+ * front view is then the photo itself. A radius grows with its neighbour spacing. `relief` is the point
+ * cloud's face correction (world z, same grid); along the ray it does not move anything from the front.
+ */
+export function splatlariIsinaOturt(A: Float32Array, B: Float32Array, count: number, distance: number,
+  relief?: ArrayLike<number>) {
+  for (let o = 0; o < count * 4; o += 4) {
+    if (relief) A[o + 2] += relief[o / 4];
+    const ray = 1 - A[o + 2] / distance;
+    A[o] *= ray;
+    A[o + 1] *= ray;
+    B[o + 3] *= ray;
+  }
+}
+
+/**
  * home (grid²×4: xyz + opaklık) → A (xyz + opaklık), B (normal.xyz + ölçek).
  */
 export function splatGeometrisiTuret(home: Float32Array, grid: number, A: Float32Array, B: Float32Array) {

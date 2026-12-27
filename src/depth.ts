@@ -1,3 +1,5 @@
+import { promptGpuResults } from './engine/promptGpuResults.ts';
+import { drawReduced } from './engine/drawReduced.ts';
 import { currentPhotoMeasurement, type PhotoMeasurement } from './engine/photoMeasurement.ts';
 import type { pipeline, RawImage } from '@huggingface/transformers';
 import type { DavidMaskPrefetchLease } from './engine/vision/davidDepth.ts';
@@ -57,6 +59,9 @@ export function onceRetry<T>(loader: () => Promise<T>): () => Promise<T> {
     return cached;
   };
 }
+
+// Every WebGPU network of the app comes through this module, on the page and in the workers.
+promptGpuResults();
 
 export const loadTransformers = onceRetry<Transformers>(() =>
   import('@huggingface/transformers').then((tf) => {
@@ -986,6 +991,8 @@ async function mergeTiledDetail(
 /** Kırpma çıkarımının atlandığı eşik: özne bbox'ı karenin bu kadarını zaten
  *  kaplıyorsa kırpmak modele yeni çözünürlük vermez (ölçüm: Karina ×1.00). */
 const CROP_SKIP_AREA = 0.75;
+/** Kırpma ile globalin hizalandığı aralık: özne piksellerinin iki uçtan bu yüzdesi ölçeği belirlemez. */
+const CROP_ALIGN_TRIM_PCT = 2;
 
 /**
  * GÜN E (bulgu 11) — ÖZNE KIRPMA ÇIKARIMI + FREKANS BİRLEŞTİRME.
@@ -1080,7 +1087,9 @@ async function mergeSubjectDetail(
   // 4. Kırpma çıktısını bbox ızgarasına ölçekle.
   const c = resampleBilinear(cropped, lb.w, lb.h, bw, bh);
 
-  // 5. BANT HİZASI (min/max eşleme — DOĞRUSAL, şekli birebir korur).
+  // 5. BANT HİZASI (doğrusal eşleme, şekli korur). Ölçek iki uçtan kesilmiş aralıktan gelir:
+  // ham min/max'ta maske kenarına sızan tek arka plan pikseli bütün öznenin ölçeğini kaydırıyordu.
+  // Kesilen uçlar kendi paylarına sıkışır; sıra bozulmaz, özne içi global bandın dışına çıkmaz.
   //
   // En küçük kareler hizalaması BİLEREK KULLANILMADI: `a·c + b`'yi düz global
   // derinliğe uydurmak, kırpmanın zengin rölyefini geri KÜÇÜLTÜR — ölçümde
@@ -1091,26 +1100,26 @@ async function mergeSubjectDetail(
   //   GENLİK  ← anatomik yol: applyForegroundStretch + sampler zSpan
   // Burada yalnızca kırpma çıktısı global'in maske içi bandına DOĞRUSAL
   // oturtulur; stretch sonradan bandı zaten yeniden dağıtır.
-  let cMin = Infinity;
-  let cMax = -Infinity;
-  let gMin = Infinity;
-  let gMax = -Infinity;
+  const cIn = new Float32Array(bw * bh);
+  const gIn = new Float32Array(bw * bh);
   let n = 0;
   for (let j = 0; j < bh; j++) {
     for (let i = 0; i < bw; i++) {
       const gi = (y0 + j) * w + (x0 + i);
       if (mask[gi] < 0.5) continue;
-      const cv = c[j * bw + i];
-      const dv = depth[gi];
-      if (cv < cMin) cMin = cv;
-      if (cv > cMax) cMax = cv;
-      if (dv < gMin) gMin = dv;
-      if (dv > gMax) gMax = dv;
-      n++;
+      cIn[n] = c[j * bw + i];
+      gIn[n++] = depth[gi];
     }
   }
-  if (n < 32 || !(cMax - cMin > 1e-4) || !(gMax - gMin > 1e-4)) return;
-  const scale = (gMax - gMin) / (cMax - cMin);
+  if (n < 32) return;
+  const cAll = trimmedRange(cIn.subarray(0, n), 0);
+  const gAll = trimmedRange(gIn.subarray(0, n), 0);
+  const cBand = trimmedRange(cIn.subarray(0, n), CROP_ALIGN_TRIM_PCT);
+  const gBand = trimmedRange(gIn.subarray(0, n), CROP_ALIGN_TRIM_PCT);
+  if (!(cBand.hi - cBand.lo > 1e-4) || !(gBand.hi - gBand.lo > 1e-4)) return;
+  const scale = (gBand.hi - gBand.lo) / (cBand.hi - cBand.lo);
+  const nearScale = cAll.hi > cBand.hi ? Math.min(scale, (gAll.hi - gBand.hi) / (cAll.hi - cBand.hi)) : scale;
+  const farScale = cAll.lo < cBand.lo ? Math.min(scale, (gBand.lo - gAll.lo) / (cBand.lo - cAll.lo)) : scale;
 
   // 6. Maske içinde kırpma şeklini yaz (maske ile yumuşak harman).
   for (let j = 0; j < bh; j++) {
@@ -1118,7 +1127,10 @@ async function mergeSubjectDetail(
       const gi = (y0 + j) * w + (x0 + i);
       const m = Math.min(1, Math.max(0, mask[gi]));
       if (m <= 0.001) continue;
-      const v = gMin + (c[j * bw + i] - cMin) * scale;
+      const cv = c[j * bw + i];
+      const v = cv > cBand.hi ? gBand.hi + (cv - cBand.hi) * nearScale
+        : cv < cBand.lo ? gBand.lo - (cBand.lo - cv) * farScale
+          : gBand.lo + (cv - cBand.lo) * scale;
       depth[gi] = Math.min(1, Math.max(0, depth[gi] + (v - depth[gi]) * m));
     }
   }
@@ -1188,7 +1200,7 @@ function letterboxCanvas(
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
   ctx.fillRect(0, 0, size, size);
-  ctx.drawImage(src, x, y, w, h);
+  drawReduced(ctx, src, src.width, src.height, w, h, x, y);
   return { canvas, x, y, w, h };
 }
 
@@ -1290,7 +1302,7 @@ function scaleCanvasTo(source: HTMLCanvasElement, size: number): HTMLCanvasEleme
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  canvas.getContext('2d', { willReadFrequently: true })!.drawImage(source, 0, 0, size, size);
+  drawReduced(canvas.getContext('2d', { willReadFrequently: true })!, source, source.width, source.height, size, size);
   return canvas;
 }
 
@@ -1851,125 +1863,38 @@ export function limitDepthSlope(
   passes = 4,
   oppositePairs = false,
 ): Float32Array {
+  if (!oppositePairs) return limitDepthSlopeMajority(depth, width, height, mask, maxStep, passes);
   let src = depth.slice();
   let dst = new Float32Array(depth.length);
   const R = SLOPE_NEIGHBOR_RADIUS;
-  // Interior pixels of the majority rule: all 8 neighbours exist, so the bounds
-  // tests and loop index math are dropped. Count, min and cap are order-free, so
-  // the result is bit-identical (verify-depth-cycle-parity). Runs on every live frame.
-  const off = [-R * width - R, -R * width, -R * width + R, -R, R, R * width - R, R * width, R * width + R];
   for (let p = 0; p < passes; p++) {
     dst.set(src);
     for (let y = 0; y < height; y++) {
-      const inner = !oppositePairs && y >= R && y < height - R;
       for (let x = 0; x < width; x++) {
         const i = y * width + x;
-        if (inner && !mask && x >= R && x < width - R) {
-          // No mask: 8 neighbours, unrolled.
-          const current = src[i];
-          let lowerCount = 0;
-          let lowestLower = Infinity;
-          let v = src[i + off[0]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[1]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[2]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[3]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[4]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[5]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[6]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          v = src[i + off[7]];
-          if (current > v + maxStep) { lowerCount++; if (v < lowestLower) lowestLower = v; }
-          if (lowerCount <= 4) continue;
-          const cap = lowestLower + maxStep;
-          if (current > cap) dst[i] = cap;
-          continue;
-        }
-        if (inner && x >= R && x < width - R) {
-          if (mask && mask[i] < 0.5) continue;
-          const current = src[i];
-          let neighborCount = 0;
-          let lowerCount = 0;
-          let lowestLower = Infinity;
-          for (let k = 0; k < 8; k++) {
-            const ni = i + off[k];
-            if (mask && mask[ni] < 0.5) continue;
-            neighborCount++;
-            const neighbor = src[ni];
-            if (current > neighbor + maxStep) {
-              lowerCount++;
-              if (neighbor < lowestLower) lowestLower = neighbor;
-            }
-          }
-          if (lowerCount <= neighborCount / 2) continue;
-          const cap = lowestLower + maxStep;
-          if (current > cap) dst[i] = cap;
-          continue;
-        }
         if (mask && mask[i] < 0.5) continue;
         const current = src[i];
-        if (oppositePairs) {
-          // Önce 2 px (geniş tepe), sonra 1 px (bir önceki geçişin kırptığı kümenin köşeleri).
-          for (const r of [R, 1]) {
-            let pairs = 0, lowPairs = 0, lowest = Infinity;
-            for (const [dx, dy] of OPPOSITE_DIRS) {
-              const ax = x + dx * r, ay = y + dy * r, bx = x - dx * r, by = y - dy * r;
-              if (ax < 0 || ax >= width || ay < 0 || ay >= height || bx < 0 || bx >= width || by < 0 || by >= height) continue;
-              const a = ay * width + ax, b = by * width + bx;
-              if (mask && (mask[a] < 0.5 || mask[b] < 0.5)) continue;
-              pairs++;
-              if (current > src[a] + maxStep && current > src[b] + maxStep) {
-                lowPairs++;
-                // Cap only as far back as BOTH sides support. One background
-                // sample leaking through the feather must not carve a facial pit.
-                lowest = Math.min(lowest, mask ? Math.max(src[a], src[b]) : Math.min(src[a], src[b]));
-              }
-            }
-            if (lowPairs > pairs / 2) {
-              dst[i] = lowest + maxStep;
-              break;
+        // Önce 2 px (geniş tepe), sonra 1 px (bir önceki geçişin kırptığı kümenin köşeleri).
+        for (const r of [R, 1]) {
+          let pairs = 0, lowPairs = 0, lowest = Infinity;
+          for (const [dx, dy] of OPPOSITE_DIRS) {
+            const ax = x + dx * r, ay = y + dy * r, bx = x - dx * r, by = y - dy * r;
+            if (ax < 0 || ax >= width || ay < 0 || ay >= height || bx < 0 || bx >= width || by < 0 || by >= height) continue;
+            const a = ay * width + ax, b = by * width + bx;
+            if (mask && (mask[a] < 0.5 || mask[b] < 0.5)) continue;
+            pairs++;
+            if (current > src[a] + maxStep && current > src[b] + maxStep) {
+              lowPairs++;
+              // Cap only as far back as BOTH sides support. One background
+              // sample leaking through the feather must not carve a facial pit.
+              lowest = Math.min(lowest, mask ? Math.max(src[a], src[b]) : Math.min(src[a], src[b]));
             }
           }
-          continue;
-        }
-        let neighborCount = 0;
-        let lowerCount = 0;
-        let lowestLower = Infinity;
-        for (
-          let dy = -SLOPE_NEIGHBOR_RADIUS;
-          dy <= SLOPE_NEIGHBOR_RADIUS;
-          dy += SLOPE_NEIGHBOR_RADIUS
-        ) {
-          const ny = y + dy;
-          if (ny < 0 || ny >= height) continue;
-          for (
-            let dx = -SLOPE_NEIGHBOR_RADIUS;
-            dx <= SLOPE_NEIGHBOR_RADIUS;
-            dx += SLOPE_NEIGHBOR_RADIUS
-          ) {
-            if (dx === 0 && dy === 0) continue;
-            const nx = x + dx;
-            if (nx < 0 || nx >= width) continue;
-            const ni = ny * width + nx;
-            if (mask && mask[ni] < 0.5) continue;
-            neighborCount++;
-            const neighbor = src[ni];
-            if (current > neighbor + maxStep) {
-              lowerCount++;
-              if (neighbor < lowestLower) lowestLower = neighbor;
-            }
+          if (lowPairs > pairs / 2) {
+            dst[i] = lowest + maxStep;
+            break;
           }
         }
-        // Sıkı çoğunluk yoksa piksel tutarlı bir yüzeyin/kenarın parçasıdır.
-        // Geçerli komşusu olmayan yalıtık maske pikseli de olduğu gibi kalır.
-        if (lowerCount <= neighborCount / 2) continue;
-        const cap = lowestLower + maxStep;
-        if (current > cap) dst[i] = cap;
       }
     }
     const swap = src;
@@ -1977,6 +1902,86 @@ export function limitDepthSlope(
     dst = swap;
   }
   return src;
+}
+
+/**
+ * Majority rule of `limitDepthSlope`. A pass can only change a pixel whose own value or one of
+ * its 8 neighbours changed in the pass before, so passes 2..n visit just those: same reads, same
+ * order-free count/min, bit-identical output (verify-depth-cycle-parity). Runs on every live frame.
+ */
+function limitDepthSlopeMajority(
+  depth: Float32Array, width: number, height: number, mask: Float32Array | null, maxStep: number, passes: number,
+): Float32Array {
+  const out = depth.slice();
+  if (passes < 1) return out;
+  const R = SLOPE_NEIGHBOR_RADIUS;
+  const off = [-R * width - R, -R * width, -R * width + R, -R, R, R * width - R, R * width, R * width + R];
+  /** Cap for pixel i, or NaN when it keeps its value. */
+  const capOf = (i: number): number => {
+    if (mask && mask[i] < 0.5) return NaN;
+    const current = out[i];
+    const x = i % width, y = (i - x) / width;
+    const inner = y >= R && y < height - R && x >= R && x < width - R;
+    let lower = 0, other = 0, lowest = Infinity;
+    for (let k = 0; k < 8; k++) {
+      if (!inner) {
+        const nx = x + (k === 0 || k === 3 || k === 5 ? -R : k === 1 || k === 6 ? 0 : R);
+        const ny = y + (k < 3 ? -R : k < 5 ? 0 : R);
+        if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue;
+      }
+      const ni = i + off[k];
+      if (mask && mask[ni] < 0.5) continue;
+      const v = out[ni];
+      if (current > v + maxStep) { lower++; if (v < lowest) lowest = v; }
+      // At most 8 neighbours: four that are not lower rule out a strict majority.
+      else if (++other === 4) return NaN;
+    }
+    if (lower <= other) return NaN;
+    const cap = lowest + maxStep;
+    return current > cap ? cap : NaN;
+  };
+  // Changes are collected first and written after the scan: every pass reads the previous one.
+  let changed: number[] = [], caps: number[] = [];
+  for (let y = 0; y < height; y++) {
+    const inner = y >= R && y < height - R;
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (inner && x >= R && x < width - R) {
+        // Most pixels lie on a smooth surface: four neighbours that are not lower end the test.
+        if (mask) { if (mask[i] < 0.5) continue; }
+        else {
+          const c = out[i];
+          if (!(c > out[i + off[0]] + maxStep) && !(c > out[i + off[2]] + maxStep)
+            && !(c > out[i + off[5]] + maxStep) && !(c > out[i + off[7]] + maxStep)) continue;
+        }
+      }
+      const cap = capOf(i);
+      if (cap === cap) { changed.push(i); caps.push(cap); }
+    }
+  }
+  const seen = new Uint8Array(out.length);
+  for (let p = 1; ; p++) {
+    for (let k = 0; k < changed.length; k++) out[changed[k]] = caps[k];
+    if (p >= passes || !changed.length) return out;
+    const next: number[] = [];
+    for (const i of changed) {
+      const x = i % width, y = (i - x) / width;
+      for (let dy = -R; dy <= R; dy += R) {
+        if (y + dy < 0 || y + dy >= height) continue;
+        for (let dx = -R; dx <= R; dx += R) {
+          if (x + dx < 0 || x + dx >= width) continue;
+          const j = i + dy * width + dx;
+          if (!seen[j]) { seen[j] = 1; next.push(j); }
+        }
+      }
+    }
+    changed = []; caps = [];
+    for (const j of next) {
+      seen[j] = 0;
+      const cap = capOf(j);
+      if (cap === cap) { changed.push(j); caps.push(cap); }
+    }
+  }
 }
 
 /**

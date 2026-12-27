@@ -4,7 +4,7 @@ import type { YuzRolyefi } from '../reconstruction/yuzRolyef.ts';
 
 export type VideoYuzIstek =
   | { tip: 'kur'; bayt: ArrayBuffer; wasmTabani: string }
-  | { tip: 'bul'; id: number; genislik: number; yukseklik: number; veri: ArrayBuffer; izgaraG: number; izgaraY: number; guc: number; otomatik: boolean };
+  | { tip: 'bul'; id: number; genislik: number; yukseklik: number; veri: ArrayBuffer; guc: number; otomatik: boolean };
 export type VideoYuzYanit =
   | { tip: 'hazir' }
   | { tip: 'rolyef'; id: number; rolyef: YuzRolyefi | null }
@@ -14,18 +14,21 @@ const VITE_DEV = (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
 const WASM_TABANI = VITE_DEV ? '/node_modules/@mediapipe/tasks-vision/wasm' : '/mediapipe-wasm';
 /** A relief older than this is not reused for a later frame (the face has moved on). */
 export const VIDEO_YUZ_OMUR_MS = 600;
+/** Media seconds between a picture and the one its face relief was read from. */
+const VIDEO_YUZ_YAKIN = 0.15;
 
 /**
  * Face relief per video frame. `iste` is called when a colour frame is grabbed (before depth
  * inference); `al` when that frame's depth arrives. One job runs at a time and a frame that arrives
  * meanwhile is skipped, so the worker never queues up behind the model. If the frame's own relief is
- * not there, the last one (same grid, younger than VIDEO_YUZ_OMUR_MS) stands in: a relief that
+ * not there, the last one (younger than VIDEO_YUZ_OMUR_MS) stands in: a relief that
  * blinks on and off is worse than one that trails by a frame.
  */
 export class VideoYuz {
   private sira = 0;
-  private kosan: { id: number; kare: ImageData } | null = null;
+  private kosan: { id: number; kare: ImageData; zaman: number } | null = null;
   private son: { kare: ImageData; rolyef: YuzRolyefi | null; an: number } | null = null;
+  private bulunan: { zaman: number; rolyef: YuzRolyefi | null }[] = [];
   bozuk = false;
   private readonly isci: Worker;
 
@@ -36,22 +39,24 @@ export class VideoYuz {
       if (m.tip === 'hazir' || !k || m.id !== k.id) return;
       this.kosan = null;
       if (m.tip === 'hata') { this.kapat(); return; }
-      this.son = { kare: k.kare, rolyef: m.rolyef, an: performance.now() };
+      const rolyef = m.rolyef && { ...m.rolyef, izgara: { genislik: k.kare.width, yukseklik: k.kare.height } };
+      this.son = { kare: k.kare, rolyef, an: performance.now() };
+      this.bulunan = [...this.bulunan.slice(-63), { zaman: k.zaman, rolyef }];
     };
     isci.onerror = () => this.kapat();
   }
 
-  iste(kare: ImageData, izgaraG: number, izgaraY: number, guc: number, otomatik: boolean) {
+  iste(kare: ImageData, guc: number, otomatik: boolean, zaman = NaN) {
     if (this.bozuk || this.kosan) return;
     const id = ++this.sira, veri = kare.data.slice().buffer;
-    this.kosan = { id, kare };
-    const istek: VideoYuzIstek = { tip: 'bul', id, genislik: kare.width, yukseklik: kare.height, veri, izgaraG, izgaraY, guc, otomatik };
+    this.kosan = { id, kare, zaman };
+    const istek: VideoYuzIstek = { tip: 'bul', id, genislik: kare.width, yukseklik: kare.height, veri, guc, otomatik };
     this.isci.postMessage(istek, [veri]);
   }
 
-  al(kare: ImageData | undefined, izgaraG: number, izgaraY: number): YuzRolyefi | null {
+  al(kare: ImageData | undefined): YuzRolyefi | null {
     const s = this.son;
-    if (!s?.rolyef || s.rolyef.rel.length !== izgaraG * izgaraY) return null;
+    if (!s?.rolyef) return null;
     return s.kare === kare || performance.now() - s.an < VIDEO_YUZ_OMUR_MS ? s.rolyef : null;
   }
 
@@ -65,7 +70,14 @@ export class VideoYuz {
     return s.rolyef;
   }
 
-  sifirla() { this.son = null; }
+  /** Pictures read ahead of the screen: the answer for the one closest to this media time, undefined = none near. */
+  yakin(zaman: number): YuzRolyefi | null | undefined {
+    let en: { zaman: number; rolyef: YuzRolyefi | null } | undefined;
+    for (const b of this.bulunan) if (Math.abs(b.zaman - zaman) <= VIDEO_YUZ_YAKIN && !(en && Math.abs(en.zaman - zaman) <= Math.abs(b.zaman - zaman))) en = b;
+    return en?.rolyef;
+  }
+
+  sifirla() { this.son = null; this.bulunan = []; }
 
   kapat() {
     this.bozuk = true;

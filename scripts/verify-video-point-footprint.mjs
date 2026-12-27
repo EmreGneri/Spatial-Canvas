@@ -27,7 +27,7 @@ assert.equal(size(1440, 3.5), 2 * size(720, 3.5));
 assert.equal(size(720, 1.75), 2 * size(720, 3.5));
 // Other renderer modes retain their adaptive-DPR sizing contract.
 const { createNeonWireMaterial } = await import('../src/shaders/neonWireMaterial.ts');
-globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) };
+globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {}, getImageData: () => ({ data: [] }) }) }) };
 const { createAsciiMaterial } = await import('../src/shaders/asciiMaterial.ts');
 const ascii = createAsciiMaterial();
 assert.equal(ascii.uniforms.uDprScale.value, 1);

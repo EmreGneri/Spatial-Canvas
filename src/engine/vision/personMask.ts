@@ -1,5 +1,6 @@
 import { onceRetry } from '../../depth.ts';
 import { ilerlemeliGetir } from '../../indirmeIlerleme.ts';
+import { takePicture } from './videoPicture.ts';
 
 /**
  * Fast per-frame person mask for live video (MediaPipe Image Segmenter), used while object
@@ -27,20 +28,26 @@ const VITE_DEV = (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
 const WASM_BASE = VITE_DEV ? '/node_modules/@mediapipe/tasks-vision/wasm' : '/mediapipe-wasm';
 
 export type PersonMask = { data: Float32Array; width: number; height: number };
+/** Mask of a streamed picture, with the picture. */
+export type StreamedMask = PersonMask & { image: ImageData };
 export type PersonMaskRequest =
   | { type: 'init'; model: FastMaskModel; bytes: ArrayBuffer; wasmBase: string }
-  | { type: 'segment'; id: number; width: number; height: number; data: ArrayBuffer };
+  | { type: 'segment'; id: number; width: number; height: number; data: ArrayBuffer }
+  | { type: 'frame'; id: number; width: number; height: number; frame: VideoFrame };
 export type PersonMaskResponse =
   | { type: 'ready'; delegate: 'GPU' | 'CPU'; setupMs: number }
-  | { type: 'mask'; id: number; width: number; height: number; data: ArrayBuffer }
+  | { type: 'mask'; id: number; width: number; height: number; data: ArrayBuffer; image?: ImageData }
   | { type: 'error'; id: number | null; message: string };
 
 /** A segment job longer than this is a hung worker: the fast path stops, IS-Net takes over. */
 export const PERSON_MASK_TIMEOUT_MS = 2000;
+/** A streamed picture is read from the GPU, which an integrated one keeps busy for up to 8 s while the
+ * depth model compiles. A segment job behind it waits just as long. */
+const STREAM_TIMEOUT_MS = 15_000;
 /** Worker set-up (WASM + delegate) on a slow connection; past this the IS-Net path is kept. */
 export const PERSON_MASK_SETUP_TIMEOUT_MS = 60_000;
 
-type Job = { resolve: (mask: PersonMask | null) => void; reject: (error: Error) => void };
+type Job<T = PersonMask> = { resolve: (mask: T | null) => void; reject: (error: Error) => void };
 
 // The renderer and depth driver can independently capture the same picture.
 // Never approximate equality here: a small hand may be the only change.
@@ -51,6 +58,9 @@ function samePixels(a: ImageData, b: ImageData) {
   return true;
 }
 
+/** Video pictures handed to the worker at once: it must not idle while the page is busy drawing. */
+const MAX_STREAMED = 3;
+
 /** One running job and one replaceable latest frame; a replaced frame resolves null. */
 export class PersonMaskWorker {
   private latest: { frame: ImageData; result: Promise<PersonMask | null> } | null = null;
@@ -58,6 +68,12 @@ export class PersonMaskWorker {
   private sequence = 0;
   private running: (Job & { id: number; timer: ReturnType<typeof setTimeout> }) | null = null;
   private pending: (Job & { frame: ImageData }) | null = null;
+  private readonly streamed = new Map<number, Job<StreamedMask> & { timer: ReturnType<typeof setTimeout>; sentAt: number }>();
+  /** Time one streamed picture takes, when the last one was done, and when the next one is due. */
+  private streamMs = 0;
+  private streamDone = -Infinity;
+  private streamNext = -Infinity;
+  private streamedStamp = NaN;
   private readonly worker: Worker;
 
   constructor(worker: Worker) {
@@ -83,19 +99,56 @@ export class PersonMaskWorker {
     return result;
   }
 
+  /**
+   * The picture `video` shows now, read back in the worker: the page neither copies nor waits for
+   * pixels. Null when enough pictures are already queued (this one is skipped). `time` is the
+   * picture's own media time; the element's frame callback can lag behind it.
+   */
+  stream(video: HTMLVideoElement, width: number, height: number): { time: number; mask: Promise<StreamedMask | null> } | null {
+    const now = performance.now();
+    // Even steps at the rate this device keeps up with. Taking neighbouring pictures until the queue is
+    // full left gaps of up to 0.2 s without a mask while the GPU worked on depth.
+    if (this.broken || this.streamed.size >= MAX_STREAMED || now < this.streamNext) return null;
+    const frame = takePicture(video);
+    if (frame.timestamp === this.streamedStamp) { frame.close(); return null; }
+    this.streamedStamp = frame.timestamp;
+    this.streamNext = Math.max(this.streamNext, now - this.streamMs) + this.streamMs * 0.9;
+    const id = ++this.sequence;
+    const time = frame.timestamp / 1e6;
+    const mask = new Promise<StreamedMask | null>((resolve, reject) => {
+      const timer = setTimeout(() => this.fail(new Error('person mask worker timed out')), STREAM_TIMEOUT_MS);
+      this.streamed.set(id, { resolve, reject, timer, sentAt: now });
+      const request: PersonMaskRequest = { type: 'frame', id, width, height, frame };
+      this.worker.postMessage(request, [frame]);
+    });
+    return { time, mask };
+  }
+
   private start(frame: ImageData, job: Job) {
     const id = ++this.sequence;
     // The page keeps drawing from this frame; the worker gets its own copy.
     const data = frame.data.slice().buffer;
-    const timer = setTimeout(() => this.fail(new Error('person mask worker timed out')), PERSON_MASK_TIMEOUT_MS);
+    const timer = setTimeout(() => this.fail(new Error('person mask worker timed out')), this.streamed.size ? STREAM_TIMEOUT_MS : PERSON_MASK_TIMEOUT_MS);
     this.running = { ...job, id, timer };
     const request: PersonMaskRequest = { type: 'segment', id, width: frame.width, height: frame.height, data };
     this.worker.postMessage(request, [data]);
   }
 
   private receive(message: PersonMaskResponse) {
+    if (message.type === 'ready') return;
+    const streamed = message.id === null ? undefined : this.streamed.get(message.id);
+    if (streamed) {
+      clearTimeout(streamed.timer);
+      this.streamed.delete(message.id!);
+      const now = performance.now();
+      this.streamMs += (now - Math.max(this.streamDone, streamed.sentAt) - this.streamMs) * 0.15;
+      this.streamDone = now;
+      if (message.type === 'error') this.fail(new Error(message.message), streamed);
+      else streamed.resolve({ data: new Float32Array(message.data), width: message.width, height: message.height, image: message.image! });
+      return;
+    }
     const job = this.running;
-    if (message.type === 'ready' || !job || message.id !== job.id) return;
+    if (!job || message.id !== job.id) return;
     clearTimeout(job.timer);
     this.running = null;
     if (message.type === 'error') this.fail(new Error(message.message), job);
@@ -106,8 +159,11 @@ export class PersonMaskWorker {
     else next?.resolve(null);
   }
 
-  private fail(error: Error, job = this.running) {
+  private fail(error: Error, job: Pick<Job, 'reject'> | null = this.running) {
     if (this.running) clearTimeout(this.running.timer);
+    for (const { reject, timer } of this.streamed.values()) { clearTimeout(timer); reject(error); }
+    this.streamed.clear();
+    if (job !== this.running) this.running?.reject(error);
     this.broken = error;
     this.latest = null;
     this.worker.terminate();

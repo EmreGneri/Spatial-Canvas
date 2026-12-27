@@ -60,7 +60,7 @@ export function LiveVideoControls({ video, stats, onError }: {
       </label>}
       <output aria-label="Canlı derinlik ölçümü" title="Çizim FPS’si, derinlik güncelleme hızı değildir." style={{ fontVariantNumeric: 'tabular-nums', color: stats.path === 'depth' ? renk.iyi : renk.uyari }}>
         {stats.path === 'depth'
-          ? `${playback.paused ? 'Duraklatıldı' : `${stats.hz.toFixed(1)} derinlik/sn`} · ${Math.round(stats.inferenceMs)} ms${stats.geometryAgeMs === null ? '' : ` · 3D lag ${stats.geometryAgeMs} ms`} · ${stats.width}×${stats.height} · ${stats.frames} kare${stats.backend ? ` · ${stats.backend}` : ''}`
+          ? `${playback.paused ? 'Duraklatıldı' : `${stats.hz.toFixed(1)} derinlik/sn`} · ${Math.round(stats.inferenceMs)} ms${stats.geometryAgeMs === null ? '' : ` · 3D lag ${Math.round(stats.geometryAgeMs)} ms`} · ${stats.width}×${stats.height} · ${stats.frames} kare${stats.backend ? ` · ${stats.backend}` : ''}`
           : stats.path === 'loading' ? 'Derinlik modeli hazırlanıyor…' : 'Parlaklık yedeği — model derinliği kullanılamıyor'}
       </output>
     </section>

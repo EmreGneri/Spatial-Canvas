@@ -1,3 +1,5 @@
+import { callbackTime } from './videoPicture.ts';
+
 export interface BufferedDepthFrame {
   data: Float32Array; width: number; height: number; mediaTime: number; mask?: Float32Array;
 }
@@ -108,7 +110,7 @@ export function startBufferedVideoPlayback(video: HTMLVideoElement, cache: Depth
   if (typeof video.requestVideoFrameCallback === 'function') {
     const tick: VideoFrameRequestCallback = (_now, metadata) => {
       if (!active) return;
-      present(metadata.mediaTime);
+      present(callbackTime(video, metadata));
       callback = video.requestVideoFrameCallback(tick);
     };
     callback = video.requestVideoFrameCallback(tick);

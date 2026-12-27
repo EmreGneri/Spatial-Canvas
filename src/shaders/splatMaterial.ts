@@ -83,7 +83,7 @@ export function splatFalloff(rNorm: number): number {
  */
 export const SPLAT_MIN_SCREEN_RADIUS = 0.75;
 
-import { VIDEO_SPLAT_GLSL } from './sourceColor.ts';
+import { TORN_GLSL, VIDEO_SPLAT_GLSL } from './sourceColor.ts';
 
 export interface SplatMaterialUniforms {
   uImageTexture: { value: THREE.Texture | null };
@@ -146,6 +146,7 @@ const SPLAT_VERTEX = /* glsl */ `
   precision highp float;
 
   ${VIDEO_SPLAT_GLSL}
+  ${TORN_GLSL}
   uniform sampler2D uSplatA;
   uniform sampler2D uSplatB;
   uniform sampler2D uSplatC;
@@ -191,6 +192,7 @@ const SPLAT_VERTEX = /* glsl */ `
       if (vOpacity <= 0.0) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
     } else {
       vColor = texture2D(uSplatC, uv);
+      if (uReveal > 0.0) vOpacity *= 1.0 - tornAt(vec2(uv.x, 1.0 - uv.y), A.z, 0.08);
     }
 
     vec3 nW = normalize(B.xyz);

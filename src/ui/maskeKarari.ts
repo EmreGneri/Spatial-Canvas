@@ -99,6 +99,10 @@ export function hizliMaskeKullan(fgOran: number, oncekiKullanildi: boolean): boo
   return fgOran <= MASKE_UST_ESIK && videoAyirmaDurumu(fgOran, oncekiKullanildi);
 }
 
+/** A subject close to the closing threshold (measured: a dancer at 3.5-5 % of the picture) dips below
+ * it for single pictures. The fast path outlives such a dip, otherwise it needs 8 % to come back. */
+export const HIZLI_MASKE_TUTMA_MS = 1000;
+
 /** How long IS-Net (88 MB) waits for the fast path's first verdict. */
 export const HIZLI_MASKE_BUTCE_MS = 5000;
 

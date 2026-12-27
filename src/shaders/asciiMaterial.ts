@@ -1,6 +1,7 @@
 import { POSITION_TEXTURE_SIZE } from '../engine/buffers';
 import * as THREE from 'three';
 import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL } from './sourceColor.ts';
+import { PHOTO_RAY_POSITION } from '../engine/reconstruction/portraitAnatomy.ts';
 import { POINTS_DEPTH_RANGE } from '../engine/buffers';
 import type { ParamDef } from '../engine/params';
 
@@ -45,6 +46,10 @@ export interface AsciiMaterialUniforms {
    * yazdığı için başlangıçtaki null hiçbir draw call'a ulaşmaz.
    */
   uPositions: { value: THREE.Texture | null };
+  /** Photo on camera rays and its face correction (portraitAnatomy.ts); Engine writes all three. */
+  uPhotoRayDistance: { value: number };
+  uPortraitDelta: { value: THREE.Texture | null };
+  uPortraitWeight: { value: number };
   /** Çalışma zamanında üretilen karakter atlası (N×1 hücre). */
   uAtlas: { value: THREE.Texture };
   /**
@@ -53,6 +58,8 @@ export interface AsciiMaterialUniforms {
    * `setCharSet()` ikisini birlikte günceller.
    */
   uCharSet: { value: number };
+  /** Share of the cell that any glyph of the set covers (glyphSpan). */
+  uGlyphSpan: { value: number };
   /** First nonblank atlas cell for the full-photo depth ramp. */
   uFirstVisibleGlyph: { value: number };
   /** 8..40 — karakterler okunabilir kalsın diye noktalardan büyük */
@@ -164,14 +171,45 @@ function createAtlasTexture(chars: string[]): THREE.CanvasTexture {
   return texture;
 }
 
+/** Share of the cell, around its centre, that holds every glyph; the rest is empty for all of them. */
+function glyphSpan(atlas: THREE.CanvasTexture): number {
+  const { width, height } = atlas.image as HTMLCanvasElement;
+  const { data } = (atlas.image as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, width, height);
+  let reach = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (!data[(y * width + x) * 4]) continue;
+    const column = x % CELL;
+    reach = Math.max(reach, CELL / 2 - column, column + 1 - CELL / 2, CELL / 2 - y, y + 1 - CELL / 2);
+  }
+  return reach * 2 / CELL;
+}
+
+/**
+ * Playing video: do not raster the empty rim of the cell. Characters overlap hundreds of times and the
+ * rim is most of their area. A cell fill needs the whole square; a still photo keeps it too, because the
+ * smaller square samples the glyph edges a fraction of a texel apart. No varying: one more changes the
+ * rounding of the others and with it a few photo pixels.
+ */
+const GLYPH_SPAN_GLSL = /* glsl */ `
+  uniform float uGlyphSpan;
+  float glyphSpan() { return uVideoFootprint > 0.5 && uBgOpacity <= 0.0 ? uGlyphSpan : 1.0; }
+`;
+
 const VERTEX = /* glsl */ `
   uniform sampler2D uPositions;
+  ${PHOTO_RAY_POSITION}
   uniform float uPointSize;
   uniform float uSizeJitter;
   uniform float uDprScale;
   uniform float uVideoFootprint;
   uniform float uVideoWorldStep;
   uniform float uViewportHeightPx;
+  uniform float uBgOpacity;
+  ${GLYPH_SPAN_GLSL}
+  uniform float uCharSet;
+  uniform float uFirstVisibleGlyph;
+  uniform float uDepthBias;
+  uniform float uCharRandom;
 
   attribute vec2 aUv;
 
@@ -199,7 +237,7 @@ const VERTEX = /* glsl */ `
     // ve karakter rastgeleliği buradan gelir (karakter karede titremez).
     vSeed = fract(sin(aUv.x * 12.9898 + aUv.y * 78.233) * 43758.5453);
 
-    vec4 mv = modelViewMatrix * vec4(pos.xyz, 1.0);
+    vec4 mv = modelViewMatrix * vec4(photoRayPosition(aUv), 1.0);
     vViewDepth = -mv.z;
 
     // Tohumla boyut saçılması. 1 etrafında simetrik: ortalama boyut sabit kalır,
@@ -215,6 +253,15 @@ const VERTEX = /* glsl */ `
         * 0.5 * uViewportHeightPx / max(-mv.z, 0.1);
     } else {
     gl_PointSize = uPointSize * jitter * uDprScale / max(-mv.z, 0.1);
+    }
+
+    gl_PointSize *= glyphSpan();
+    // Nor blank characters (the margin keeps clear of the fragment stage's own rounding).
+    if (glyphSpan() < 1.0 && mix(clamp(vDepth + uDepthBias, 0.0, 1.0), vSeed, uCharRandom)
+        * uCharSet < uFirstVisibleGlyph - 0.001) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      gl_PointSize = 0.0;
+      return;
     }
 
     gl_Position = projectionMatrix * mv;
@@ -236,6 +283,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uHasImage;
   uniform float uObjectSeparation;
   uniform float uVideoFootprint;
+  ${GLYPH_SPAN_GLSL}
   uniform float uUseTextureColor;
   uniform float uFogDensity;
   uniform vec3 uFogColor;
@@ -273,6 +321,10 @@ const FRAGMENT = /* glsl */ `
       (index + gl_PointCoord.x) / uCharSet,
       1.0 - gl_PointCoord.y
     );
+    if (glyphSpan() < 1.0) {
+      vec2 cell = 0.5 + (gl_PointCoord - 0.5) * glyphSpan();
+      uv = vec2((index + cell.x) / uCharSet, 1.0 - cell.y);
+    }
 
     // Atlas siyah zemine beyaz: kırmızı kanal glif kapsamasıdır.
     float mask = texture2D(uAtlas, uv).r;
@@ -282,7 +334,9 @@ const FRAGMENT = /* glsl */ `
     // fragment'i atmaz — dolgu varsa hücre yine boyanmalı; yalnızca ikisi de
     // yoksa atılır. Opaklık (Tur 11): ön plan 1.0, arka plan noktaları 0.4 —
     // iki katman tek buffer'da, tek draw call.
-    float alpha = (glyph + uBgOpacity * (1.0 - glyph)) * presentedOpacity(vUv, vOpacity, 0.2);
+    // VIDEO: dozens of cells overlap, so a dim alpha added up to a bright background; dim the colour.
+    float opacity = presentedOpacity(vUv, vOpacity, 0.2);
+    float alpha = (glyph + uBgOpacity * (1.0 - glyph)) * mix(opacity, 1.0, step(0.5, uVideoFootprint));
     if (alpha < 0.001) discard;
 
     // Renk (Tur 12 — şikayet 3): uUseTextureColor AÇIK ve doku varsa karakter
@@ -297,6 +351,7 @@ const FRAGMENT = /* glsl */ `
     // Tur 12 (şikayet 4): nesne ayırma KAPALI iken arka plan pikselleri
     // derinlikle karartılır (×0.4) — parlak duvar büstü yutmasın.
     if (uVideoFootprint < 0.5 && uObjectSeparation < 0.5 && vOpacity < 0.5) col *= 0.4;
+    if (uVideoFootprint > 0.5) col *= opacity;
 
     // Gün A (fog): kamera uzaklığıyla üstel sis — uFogDensity = 0 iken
     // görünüm hiç değişmez. Uzak karakterler arka rengine yığılır.
@@ -315,9 +370,13 @@ export function createAsciiMaterial(): AsciiMaterial {
   // Her material kendi uniform objesini alır; iki instance state paylaşmaz.
   const uniforms: AsciiMaterialUniforms = {
     uPositions: { value: null },
+    uPhotoRayDistance: { value: 0 },
+    uPortraitDelta: { value: null },
+    uPortraitWeight: { value: 0 },
     uAtlas: { value: atlas },
     uCharSet: { value: defaultChars.length },
     uFirstVisibleGlyph: { value: Math.max(0, defaultChars.findIndex((char) => char.trim() !== '')) },
+    uGlyphSpan: { value: glyphSpan(atlas) },
     uPointSize: { value: 16 },
     uSizeJitter: { value: 0 },
     // 1 outside Engine: the startup size, unchanged.
@@ -369,6 +428,7 @@ export function createAsciiMaterial(): AsciiMaterial {
     atlas = next;
     uniforms.uAtlas.value = next;
     uniforms.uCharSet.value = list.length;
+    uniforms.uGlyphSpan.value = glyphSpan(next);
     uniforms.uFirstVisibleGlyph.value = Math.max(0, list.findIndex((char) => char.trim() !== ''));
     ascii.charSet = chars;
   };

@@ -314,6 +314,47 @@ onnx-community/depth-anything-v2-small
   License: Apache-2.0 (verified via Hugging Face model card metadata, 2026-09-24)
   Source: https://huggingface.co/onnx-community/depth-anything-v2-small
 
+Petrouil/Depth-Anything-V2-Tiny-hf-quant (dynamic ONNX, Apache-2.0)
+  Source: https://huggingface.co/Petrouil/Depth-Anything-V2-Tiny-hf-quant
+Depth Anything V2 Tiny - 4-bit ONNX
+===================================
+
+This model package is a derivative of:
+
+    depth-anything/Depth-Anything-V2-Small-hf
+    https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf
+
+Original Depth Anything V2 authors:
+
+    Lihe Yang, Bingyi Kang, Zilong Huang, Zhen Zhao,
+    Xiaogang Xu, Jiashi Feng, Hengshuang Zhao
+
+The original model and code are released under the Apache License 2.0.
+
+The float parent is:
+
+    Petrouil/Depth-Anything-V2-Tiny-hf
+    https://huggingface.co/Petrouil/Depth-Anything-V2-Tiny-hf
+
+Modifications in this package:
+
+    - structured pruning of the DINOv2 backbone from 12 to 8 layers
+    - decoder reassemble branch reduced from 384 to 192 channels
+    - distillation/healing from the original fp32 Small teacher
+    - evaluation at 224x294, 252x336, 336x448, 448x602 and 518x686
+    - 4-bit weight-only MatMul quantization (ONNX Runtime MatMulNBits)
+    - ONNX export at a fixed 336x448 input resolution
+
+The earlier 7-layer 14.7M float checkpoint and its quantized variants have
+been retired. This package is based on the 8-layer 16.5M model only.
+
+Modifications by Petros Fanioudakis.
+
+This derivative is distributed under the Apache License 2.0. See LICENSE.
+
+This model is not affiliated with, endorsed by, or sponsored by the
+original Depth Anything V2 authors or Hugging Face.
+
 Xenova/yolos-tiny
   License: Apache-2.0. This repo's own card carries no license tag; it is
   an unmodified ONNX conversion of hustvl/yolos-tiny, whose card lists

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL } from './sourceColor.ts';
+import { PHOTO_RAY_POSITION } from '../engine/reconstruction/portraitAnatomy.ts';
 import { POSITION_TEXTURE_SIZE } from '../engine/buffers';
 import type { ParamDef } from '../engine/params';
 
@@ -35,6 +36,10 @@ export interface NeonWireMaterialUniforms {
    * material asla atama yapmaz.
    */
   uPositions: { value: THREE.Texture | null };
+  /** Photo on camera rays and its face correction (portraitAnatomy.ts); Engine writes all three. */
+  uPhotoRayDistance: { value: number };
+  uPortraitDelta: { value: THREE.Texture | null };
+  uPortraitWeight: { value: number };
   /** 1..10 — kenar noktalarının boyutu */
   uPointSize: { value: number };
   /** Renderer pixel ratio / startup ratio (Engine). Keeps lines steady under adaptive DPR. */
@@ -116,6 +121,7 @@ export type NeonWireMaterial = THREE.ShaderMaterial & {
 
 const VERTEX = /* glsl */ `
   uniform sampler2D uPositions;
+  ${PHOTO_RAY_POSITION}
   uniform float uPointSize;
   uniform float uDprScale;
   uniform float uVideoFootprint;
@@ -299,7 +305,7 @@ const VERTEX = /* glsl */ `
       return;
     }
 
-    vec4 mv = modelViewMatrix * vec4(pos.xyz, 1.0);
+    vec4 mv = modelViewMatrix * vec4(photoRayPosition(aUv), 1.0);
     vViewDepth = -mv.z;
 
     // Hale sprite'ın DIŞINA taşamaz; parlama çapı büyüdükçe sprite da büyür,
@@ -446,6 +452,9 @@ export function createNeonWireMaterial(): NeonWireMaterial {
   // Her material kendi uniform objesini alır; iki instance state paylaşmaz.
   const uniforms: NeonWireMaterialUniforms = {
     uPositions: { value: null },
+    uPhotoRayDistance: { value: 0 },
+    uPortraitDelta: { value: null },
+    uPortraitWeight: { value: 0 },
     uPointSize: { value: 3 },
     // 1 outside Engine: the startup size, unchanged.
     uDprScale: { value: 1 },

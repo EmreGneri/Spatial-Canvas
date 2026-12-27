@@ -5,6 +5,24 @@ type PyramidLevel = {
   known: Uint8Array;
 };
 
+/** Move covered cells toward the mean of their neighbours, so every side of the hole counts equally. */
+function relax({ width, height, rgb }: PyramidLevel, covered: Int32Array, sweeps: number) {
+  for (let sweep = 0; sweep < sweeps; sweep++) {
+    for (const i of covered) {
+      const x = i % width, at = i * 3;
+      const left = x > 0 ? at - 3 : at + 3, right = x < width - 1 ? at + 3 : at - 3;
+      const up = i >= width ? at - width * 3 : at + width * 3;
+      const down = i < width * (height - 1) ? at + width * 3 : at - width * 3;
+      for (let c = 0; c < 3; c++) rgb[at + c] = (rgb[left + c] + rgb[right + c] + rgb[up + c] + rgb[down + c]) / 4;
+    }
+  }
+}
+const coveredCells = (level: PyramidLevel) => {
+  const cells: number[] = [];
+  if (level.width > 1 && level.height > 1) level.known.forEach((known, i) => { if (!known) cells.push(i); });
+  return Int32Array.from(cells);
+};
+
 /** Fill foreground-covered pixels with a coarse continuation of surrounding background. */
 export function inpaintMaskedPhoto(
   rgb: Float32Array,
@@ -69,6 +87,7 @@ export function inpaintMaskedPhoto(
   // At the coarsest scale, propagate the nearest available background color
   // across fully covered cells. Finer levels then interpolate this broad fill.
   const coarse = levels.at(-1)!;
+  const open = coveredCells(coarse);
   for (let pass = 0; pass < coarse.width + coarse.height; pass++) {
     let changed = false;
     for (let y = 0; y < coarse.height; y++) {
@@ -92,6 +111,7 @@ export function inpaintMaskedPhoto(
     }
     if (!changed) break;
   }
+  relax(coarse, open, 200);
 
   for (let levelIndex = levels.length - 2; levelIndex >= 0; levelIndex--) {
     const target = levels[levelIndex];
@@ -117,6 +137,7 @@ export function inpaintMaskedPhoto(
         }
       }
     }
+    relax(target, coveredCells(target), 6);
   }
   return result;
 }

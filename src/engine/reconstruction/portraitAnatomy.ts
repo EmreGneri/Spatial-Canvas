@@ -1,3 +1,4 @@
+import { TORN_GLSL } from '../../shaders/sourceColor.ts';
 import type { YuzRolyefi } from './yuzRolyef.ts';
 
 /** Recover the face mesh's proportions in the plane of the head. The input
@@ -85,11 +86,26 @@ function constrainContactPlane(delta:Float32Array, depth:Float32Array, mask:Floa
 }
 
 export const PORTRAIT_POSITION = /* glsl */ `
+  ${TORN_GLSL}
   uniform sampler2D uPortraitDelta;
   uniform float uPortraitWeight;
   vec4 portraitPosition(vec2 coord) {
     vec4 p = texture2D(uPositions, coord);
     if (uPortraitWeight > 0.0) p.z += texture2D(uPortraitDelta,coord).r * uPortraitWeight;
+    // The cloud bridges its own small gaps, so it keeps more of the subject's side than the other modes.
+    if (uReveal > 0.0 && tornAt(coord, p.z, 0.14) > 0.5) p.w = 0.0;
+    return p;
+  }
+`;
+
+/** ASCII and Neon: a photo's flat grid placed on the reference camera's rays, as in the point cloud,
+ * so the front view is the photo itself. Zero distance (video, calibrated photos) keeps the position. */
+export const PHOTO_RAY_POSITION = /* glsl */ `
+  ${PORTRAIT_POSITION}
+  uniform float uPhotoRayDistance;
+  vec3 photoRayPosition(vec2 coord) {
+    vec3 p = portraitPosition(coord).xyz;
+    if (uPhotoRayDistance > 0.0) p.xy *= 1.0 - p.z / uPhotoRayDistance;
     return p;
   }
 `;

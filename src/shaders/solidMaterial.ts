@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL } from './sourceColor.ts';
+import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL, SHELL_DETAIL_GLSL, TORN_GLSL } from './sourceColor.ts';
 import { POINTS_DEPTH_RANGE } from '../engine/buffers';
 import type { ParamDef } from '../engine/params';
 
@@ -121,6 +121,8 @@ const FRAGMENT = /* glsl */ `
   uniform sampler2D uImageTexture;
   ${SOURCE_COLOR_GLSL}
   ${LIVE_MASK_GLSL}
+  ${TORN_GLSL}
+  ${SHELL_DETAIL_GLSL}
   uniform float uHasImage;
   uniform float uObjectSeparation;
   uniform float uUseTextureColor;
@@ -156,9 +158,10 @@ const FRAGMENT = /* glsl */ `
     // ön yüzü parçacık yüzeyiyle birebir hizalıdır — Gün B kararı).
     // ALPHA kanalı = bakılı oklüzyon (Gün C, computeAoMap); doku yokken 1.
     if (presentedOpacity(vUv, 1.0, 0.0) < 0.5) discard;
+    if (tornAt(vUv, (vDepth - 0.5) * ${POINTS_DEPTH_RANGE.toFixed(1)}, 0.08) > 0.5) discard;
     vec4 img = uHasImage > 0.5 ? decodeSourceColor(texture2D(uImageTexture, sourceColorUv(vUv))) : vec4(0.0, 0.0, 0.0, 1.0);
     vec3 col = (uHasImage > 0.5 && uUseTextureColor > 0.5)
-      ? img.rgb
+      ? shellColor(vUv, img.rgb)
       : mix(uFarColor, uNearColor, vDepth);
 
     // GÜN C — duvar/kapak sınıflaması KABUK KİMLİĞİNDEN (aShell) yapılır:

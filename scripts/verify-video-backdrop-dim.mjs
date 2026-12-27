@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { register } from 'node:module';
 register('./ts-extension-loader.mjs', import.meta.url);
-globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {} }) }) };
+globalThis.document = { createElement: () => ({ getContext: () => ({ fillRect() {}, fillText() {}, getImageData: () => ({ data: [] }) }) }) };
 const { BACKDROP_OPACITY, VIDEO_BACKDROP_OPACITY, sampleVolumePositions } =
   await import('../src/engine/reconstruction/sampler.ts');
 const { createPointCloudMaterial } = await import('../src/shaders/pointCloudMaterial.ts');

@@ -45,6 +45,13 @@ try {
       if (mask) window.jobs.push(performance.now() - start);
       return mask;
     };
+    // Pictures read ahead of the visible video go straight from the element to the worker.
+    const stream = PersonMaskWorker.prototype.stream;
+    PersonMaskWorker.prototype.stream = function (...args) {
+      const start = performance.now(), job = stream.apply(this, args);
+      job?.mask.then(mask => { if (mask) window.jobs.push(performance.now() - start); }, () => {});
+      return job;
+    };
   });
   await page.locator('button[title="Özneyi öne çıkar"]').click();
   const stats = await page.evaluate(async () => {
@@ -57,8 +64,8 @@ try {
       if (a && used && v.currentTime >= a.mediaTime) {
         ages.push((v.currentTime - a.mediaTime) * 1000);
         if (v.currentTime >= 1 && v.currentTime <= 2.6) motion.push(ages.at(-1));
-        if (last !== a.colorFrame) unique++;
-        last = a.colorFrame;
+        if (last !== a.data) unique++;
+        last = a.data;
       }
       return used;
     };

@@ -95,6 +95,10 @@ yeni eğitim yolunun sonucu sayılmaz.
   sözleşmesi: `uPositions` her shader'da zorunlu — **tip THREE.Texture** (RT
   texture'ı). Engine, ping-pong nedeniyle okunan texture her karede değiştiği
   için `uPositions`'ı her karede günceller; material buna dokunmaz.
+- **Fotoğrafta konumlar düz görüntü ızgarasındadır; her mod onları kamera ışınına
+  kendisi oturtur** (`xy · (1 − z / uPhotoRayDistance)`, 0 = zaten ışında). Point Cloud
+  kendi shader'ında, ASCII/Neon `PHOTO_RAY_POSITION` ile, Splat ve ayrılmış kabuk
+  Engine'de. Atlayan mod yakın özneyi fotoğraftakinden büyük çizer.
 - Texture'lara erişim: `engine.positionTexture`, `engine.depthTexture`
   (depth hesaplanana dek `null`).
 - **Gün C — türetilmiş veri KONUM texture'ından okunur, depth'ten değil.**

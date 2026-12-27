@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Vector2, Vector3 } from 'three';
 register('./ts-extension-loader.mjs', import.meta.url);
 const { sampleVolumePositions, sampleImageGrid } = await import('../src/engine/reconstruction/sampler.ts');
-const { maskeBboxPenceresi } = await import('../src/engine/reconstruction/videoReferenceSampling.ts');
+const { maskeBboxPenceresi, PENCERE_BEKLEME } = await import('../src/engine/reconstruction/videoReferenceSampling.ts');
 const { Engine } = await import('../src/engine/Engine.ts');
 const { createPointCloudMaterial } = await import('../src/shaders/pointCloudMaterial.ts');
 const { createHomeTexture, POSITION_TEXTURE_SIZE } = await import('../src/engine/buffers.ts');
@@ -23,6 +23,19 @@ const rgb = Float32Array.from({ length: width * height * 3 }, (_, i) => {
 const window = maskeBboxPenceresi(mask, width, height);
 assert.ok(window && window.x0 > 0 && window.x1 < 1);
 assert.equal(maskeBboxPenceresi(mask, width, height, undefined, undefined, window), window);
+{
+  // A few wrong mask pixels in the corner that come and go: the window grows once and then holds still.
+  const speck = mask.slice(); speck[2 * width + 77] = 1;
+  const next = (m, previous) => maskeBboxPenceresi(m, width, height, undefined, undefined, previous);
+  const edges = ({ x0, y0, x1, y1 }) => [x0, y0, x1, y1];
+  const grown = next(speck, window);
+  assert.ok(grown.x1 > window.x1 && grown.y0 < window.y0, 'it grows at once');
+  assert.deepEqual([grown.x0, grown.y1], [window.x0, window.y1], 'the other sides stay');
+  let held = grown;
+  for (let i = 0; i < 6 * PENCERE_BEKLEME; i++) { held = next(i % 9 ? mask : speck, held); assert.deepEqual(edges(held), edges(grown), 'no jump while the pixels come and go'); }
+  for (let i = 0; i < PENCERE_BEKLEME; i++) held = next(mask, held);
+  assert.deepEqual(edges(held), edges(window), 'it shrinks once they stay away');
+}
 const options = {
   gridSize: grid, foregroundMask: mask, importanceSampling: false,
   referenceVideo: { aspect: width / height }, samplingWindow: window,

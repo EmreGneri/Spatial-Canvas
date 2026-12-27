@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { cheeks, matchProfile, measureProfile } from './reconstruction/faceProfile.ts';
-import bank from './reconstruction/faceProfiles.json';
+import bank from './reconstruction/faceProfiles.json' with { type: 'json' };
 import { PORTRAIT_POSITION } from './reconstruction/portraitAnatomy.ts';
 
 /** Project a conservative search area. Only extend colour from a connected
@@ -68,15 +68,9 @@ export function createCheekSurface(face: YuzSonucu) {
       void main(){
         float nose = portraitPosition(anchor.xy).z;
         float z = nose-position.z*(1.0-nose/uPhotoRayDistance);
-        vec2 xy = (position.xy*2.0-1.0)*vec2(anchor.z,1.0);
-        if (uStyle==0) {
-          xy *= 1.0-z/uPhotoRayDistance;
-        } else {
-          // These modes use the original unprojected positions. Follow the
-          // inner cheek rather than hair/background at the outer contour.
-          vec3 cheek = texture2D(uPositions,uv).xyz;
-          z = mix(z,cheek.z,.65);
-        }
+        // Follow the inner cheek rather than hair/background at the outer contour.
+        if (uStyle!=0) z = mix(z,portraitPosition(uv).z,.65);
+        vec2 xy = (position.xy*2.0-1.0)*vec2(anchor.z,1.0)*(1.0-z/uPhotoRayDistance);
         vUv = uv;
         vSide = support.x * support.z * projectionMatrix[1][1] / uPhotoRayDistance;
         vWeight = support.y*smoothstep(.12,.55,support.x*normalize(cameraPosition).x);

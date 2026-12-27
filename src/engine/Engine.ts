@@ -16,15 +16,23 @@ import {
   POINTS_WORLD_HEIGHT,
   POINTS_DEPTH_RANGE,
   POSITION_TEXTURE_SIZE,
+  VOLUME_CURVATURE,
 } from './buffers';
 import { createPointsCloud } from './points';
 import { computePhotoEnergy } from '../shaders/pointCloudMaterial';
 import { tapEkle } from './export.ts';
 import { createVideoOcclusionMaterial, videoOcclusionMode, VIDEO_OCCLUSION_DEFAULTS, type VideoOcclusionMode, type VideoOcclusionTuning } from './videoOcclusion.ts';
 import { createRevealSurface } from './revealSurface.ts';
-import { videoRelief } from './reconstruction/videoRelief.ts';
+import { computeVideoSurface, sameSurfaceInput, sceneRelief, type VideoSurfaceInput, type VideoSurfaceState } from './reconstruction/videoSurface.ts';
+import { videoStats } from './vision/videoStats.ts';
+import { takePicture } from './vision/videoPicture';
+import { computeVideoEnergy, linearP95 } from './vision/videoExposure';
+import type { PreparedSurface } from './vision/videoSurfaceClient.ts';
 import { createPhotoSurface } from './photoSurface.ts';
 import { createCheekSurface } from './cheekSurface.ts';
+import { splatlariIsinaOturt } from './splatGeometri.ts';
+import { drawReduced } from './drawReduced.ts';
+import { createHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { portraitCorrection } from './reconstruction/portraitAnatomy.ts';
 import { SplatObject, fillGaussiansFromPointCloud, uploadGaussianData } from './splats';
@@ -64,10 +72,10 @@ import { activeNodes, createDefaultGraph, topologicalOrder, validateGraph, type 
 import { buildSilhouette, resampleBilinear } from './reconstruction/silhouette.ts';
 import { buildShellMesh, type ShellMeshData } from './reconstruction/mesh.ts';
 import { applySeparationCrop, computeMaskCropRect, cropChannels, kabukMaskesi } from './reconstruction/crop.ts';
-import { buildMetricPhotoShell, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
+import { buildMetricPhotoShell, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, subjectDepth, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
 import { photoReferenceCamera } from './reconstruction/photoPerspective.ts';
 import { subjectZSpan, videoZSpan } from './reconstruction/sampler.ts';
-import { yuzRolyefiUygula, type YuzRolyefi } from './reconstruction/yuzRolyef.ts';
+import { yuzAgirligi, yuzler, yuzRolyefiUygula, type YuzRolyefi } from './reconstruction/yuzRolyef.ts';
 import { inpaintMaskedPhoto } from './reconstruction/photo-inpaint.ts';
 import type { CameraPose, MediaType } from './preset';
 
@@ -77,17 +85,10 @@ const BACKDROP_GORUNUR = false;
 /** true: ayırma kapalıyken arka plan maskeyle kesilip bulanık doldurulur (eski davranış). */
 const BACKDROP_INPAINT = false;
 const DEFAULT_CAMERA_DISTANCE = 3.5;
-
-/** Fixed, monotone relief across the entire scene. Preserve both endpoints and
- * the focal plane. Never renormalize per object or per frame (depth pumping). */
-function sceneRelief(source: Float32Array): Float32Array {
-  const result = new Float32Array(source.length);
-  for (let i = 0; i < source.length; i++) {
-    const z = Math.max(-1, Math.min(1, 2 * source[i] - 1));
-    result[i] = 0.5 + 0.5 * z * (1 + 0.3 * (1 - z * z));
-  }
-  return result;
-}
+/** Longest side of the photo pixels kept for the colour grid: a separated subject still gets several per point. */
+const PHOTO_DATA_EDGE = 3072;
+/** Longest side of the photo texture on the shell; the picture is about that wide on a full screen. */
+const PHOTO_DETAIL_EDGE = 2048;
 
 /**
  * Pass sÃ¶zleÅŸmesi (ARCHITECTURE.md): Engine pass iÃ§lerine dokunmaz; her pass
@@ -151,7 +152,11 @@ export class Engine {
   private photoWidth = 0;
   private photoHeight = 0;
   private photoLinearP95 = 0;
+  /** Bright end of the live picture, smoothed; 0 = not measured yet. */
+  private videoLinearP95 = 0;
   private photoGridAspect = 1;
+  /** Full screen: camera distance against the starting one when it was entered; 0 = off. */
+  private pictureFill = 0;
   private photoBackdrop: THREE.Mesh | null = null;
   private photoBackdropTexture: THREE.CanvasTexture | null = null;
   private photoBackdropCanvas: HTMLCanvasElement | null = null;
@@ -208,6 +213,9 @@ export class Engine {
   private revealSurface?: ReturnType<typeof createRevealSurface>;
   private photoSurface?: ReturnType<typeof createPhotoSurface>;
   private cheekSurface?: ReturnType<typeof createCheekSurface>;
+  /** Whole-scene photo in Points, Solid, Crystal or Splat: what its subject hides, built once per photo on first use. */
+  private hiddenSurface?: ReturnType<typeof createHiddenSurface>;
+  private hiddenInput?: HiddenMeshInput;
   private portraitDelta?: THREE.DataTexture;
   private feedbackPass: FeedbackPass;
   private chromaticPass: ChromaticPass;
@@ -444,7 +452,7 @@ export class Engine {
    *  e.g. a portrait video laid landscape. Applied after OrbitControls, which has no roll. */
   private viewRoll = 0;
   /** Cached video z span for the face relief unit (see setDepth). */
-  private videoYuzSpan: { boyut: number; kalan: number; deger: number } | null = null;
+  private videoYuzSpan: VideoSurfaceState['faceSpan'] = null;
 
   /** Çizim sonrası kanca (tracker HUD). Bkz. `setFrameTap`. */
   private frameTap: ((view: HTMLCanvasElement) => void) | null = null;
@@ -568,6 +576,8 @@ export class Engine {
       const dt = this.lastFrameTime ? (time - this.lastFrameTime) / 1000 : 1 / 60;
       this.lastFrameTime = time;
       this.simulation.uniforms.uDtScale.value = THREE.MathUtils.clamp(dt * 60, 0.5, 2);
+      // First: the geometry of this very picture is set from here, before anything reads it.
+      this.pinPicture();
       // Mesh and splat video do not consume the particle simulation.
       if (!this.videoTexture || this.points.visible) this.simulation.step();
       // VideoTexture already signals new frames via requestVideoFrameCallback
@@ -620,6 +630,7 @@ export class Engine {
       // döngüsünde çağrılsaydı boş kare okurdu.
       this.frameTap?.(this.renderer.domElement);
       for (const t of this.frameTaps) t(this.renderer.domElement);
+      this.releasePicture();
       this.countFps();
     });
   }
@@ -673,7 +684,8 @@ export class Engine {
         const uniforms = mesh.material.uniforms;
         uniforms.uStyle.value = style;
         uniforms.uPositions.value = splat ? this.homeTexture : this.simulation.positionTexture;
-        uniforms.uPortraitWeight.value = style ? 0 : THREE.MathUtils.smoothstep(
+        // Splat positions carry the whole correction (refreshGaussians).
+        uniforms.uPortraitWeight.value = style === 3 ? 1 : THREE.MathUtils.smoothstep(
           Math.hypot(eye.x,eye.y)/Math.max(eye.length(),.001),.02,.15);
         uniforms.uPortraitDelta.value = this.portraitDelta;
         uniforms.uPhotoRayDistance = point.uPhotoRayDistance;
@@ -688,8 +700,10 @@ export class Engine {
       }
     }
     if (u?.uPortraitWeight) {
-      u.uPortraitDelta.value = photo ? this.portraitDelta ?? null : null;
-      u.uPortraitWeight.value = photo && this.portraitDelta && eye
+      const face = photo || (main.name !== 'point-cloud' && scene && !layerEdit && !this.layerGap
+        && !this.videoTexture && u.uPhotoRayDistance?.value > 0);
+      u.uPortraitDelta.value = face ? this.portraitDelta ?? null : null;
+      u.uPortraitWeight.value = face && this.portraitDelta && eye
         ? THREE.MathUtils.smoothstep(Math.hypot(eye.x,eye.y)/Math.max(eye.length(),0.001),.02,.15) : 0;
     }
     if (photo && !this.photoSurface) {
@@ -704,6 +718,7 @@ export class Engine {
         u.uPhotoDetail.value = this.photoDetail ?? u.uImageTexture.value;
       }
     }
+    this.syncHiddenSurface(!!scene && !layerEdit);
     if (mode && this.videoTexture && !honoured && this.occlusionIgnoredLogged !== this.renderModeName) {
       this.occlusionIgnoredLogged = this.renderModeName;
       console.info(`videoOrtme=${mode}: ignored in draw mode '${this.renderModeName}'${layerEdit ? ' (layer edit)' : ''}; only the point-cloud mode honours it`);
@@ -728,6 +743,38 @@ export class Engine {
       this.occlusion.key = key;
     }
     this.occlusion.points.visible = true;
+  }
+
+  private clearHiddenSurface() {
+    this.hiddenSurface?.dispose();
+    this.hiddenSurface = undefined;
+    this.hiddenInput = undefined;
+  }
+
+  /** The front view never shows it. From the side it fills the hole behind the subject. */
+  private syncHiddenSurface(oblique: boolean) {
+    const mode = this.solidMesh?.visible ? 'shell'
+      : this.splatObject?.mesh.visible ? (this.renderModeName === 'splat' && this.gaussianSource !== 'authored' ? 'splat' : null)
+      : this.renderModeName === 'points' && this.points.visible ? 'points' : null;
+    const usable = !!this.hiddenInput && !this.videoTexture && !!mode;
+    if (usable && this.hiddenSurface === undefined) {
+      this.hiddenSurface = createHiddenSurface(this.hiddenInput!);
+      if (this.hiddenSurface) this.scene.add(this.hiddenSurface.mesh);
+    }
+    const hidden = this.hiddenSurface;
+    const material = (mode === 'shell' ? this.solidMesh!.material : mode === 'splat' ? this.splatObject!.mesh.material
+      : this.pointsMaterial) as THREE.ShaderMaterial;
+    const eye = this.camera?.position;
+    const active = !!(hidden && usable && oblique && eye && this.useTextureColor);
+    if (hidden) {
+      hidden.mesh.visible = active;
+      if (active) hidden.use(mode!, material);
+    }
+    if (material.uniforms?.uReveal) {
+      material.uniforms.uTorn.value = active ? hidden!.torn : null;
+      material.uniforms.uReveal.value = active
+        ? THREE.MathUtils.smoothstep(Math.hypot(eye!.x, eye!.y) / Math.max(eye!.length(), .001), .02, .15) : 0;
+    }
   }
 
   /** Leave GPU time to WebGPU training while its view covers this canvas. */
@@ -1097,6 +1144,16 @@ setPointsMaterial(material: THREE.Material) {
           && (this.layerVisible.x!==1 || this.layerVisible.y!==1 || this.layerVisible.z!==1));
   }
 
+  /**
+   * Camera distance for a photo whose positions still lie on the flat image grid, else 0. Every mode places
+   * them on that camera's rays, or a near subject is drawn larger than in the photo and its background smaller.
+   * Calibrated photos already lie on camera rays. Video has its own projection.
+   */
+  private get photoRayDistance(): number {
+    return this.mediaType === 'upload' && this.photoData && !this.videoTexture && !this.metricPhotoGeometry
+      ? DEFAULT_CAMERA_DISTANCE : 0;
+  }
+
   private pushSharedUniforms(material: THREE.Material) {
     this.pushLayerVisibility(material);
     const u = (material as THREE.ShaderMaterial).uniforms as Record<
@@ -1122,10 +1179,7 @@ setPointsMaterial(material: THREE.Material) {
       u['uVideoRayDistance'].value = this.videoTexture ? DEFAULT_CAMERA_DISTANCE : 0;
     }
     if (u['uPhotoRayDistance']) {
-      // Calibrated photos already lie on camera rays. Video has its own projection.
-      u['uPhotoRayDistance'].value = this.mediaType === 'upload' && this.photoData
-        && !this.videoTexture && !this.metricPhotoGeometry
-        ? DEFAULT_CAMERA_DISTANCE : 0;
+      u['uPhotoRayDistance'].value = this.photoRayDistance;
     }
     // GÜN 2 (Z2.2) — SAHNE RENGİ: crystal'ın Gün 5 kırılması için arkadaki
     // görüntü bir texture'da olmalı. Cevap: EVET, sahne EffectComposer'ın
@@ -1161,6 +1215,14 @@ setPointsMaterial(material: THREE.Material) {
     }
     // All source-based materials share one offset, including hidden modes
     // that become visible between two decoded frames.
+    u.uTorn ??= { value: null };
+    u.uReveal ??= { value: 0 };
+    // A separated photo shell covers only the subject's crop and keeps its mask-aware colour grid.
+    const detail = this.videoTexture || this.objectSeparation ? undefined : this.photoDetail;
+    u.uShellDetail ??= { value: null };
+    u.uShellDetailOn ??= { value: 0 };
+    u.uShellDetail.value = detail ?? null;
+    u.uShellDetailOn.value = detail ? 1 : 0;
     u.uLiveMask ??= { value: null };
     u.uLiveMaskOn ??= { value: 0 };
     u.uLiveMaskOffset ??= { value: null };
@@ -1191,15 +1253,19 @@ setPointsMaterial(material: THREE.Material) {
     }
     // Photo/ASCII/neon sizes are physical pixels tuned at the startup ratio.
     // Adaptive DPR ends in resize() -> here, so sprites keep their on-screen
-    // size instead of growing when the ratio drops.
+    // size instead of growing when the ratio drops. They grow with a zoomed picture, or it thins out.
+    const spriteScale = this.currentDpr / this.initialDpr * (this.camera?.zoom || 1);
     if (u['uDprScale']) {
-      u['uDprScale'].value = this.currentDpr / this.initialDpr;
+      u['uDprScale'].value = spriteScale;
     }
     if (u['uPhotoEnergy']) {
+      const videoWindow = this.videoSamplingWindow;
       u['uPhotoEnergy'].value = this.mediaType === 'upload' && !this.videoTexture && this.photoData && this.useTextureColor
-        ? computePhotoEnergy(POSITION_TEXTURE_SIZE, this.currentDpr / this.initialDpr,
+        ? computePhotoEnergy(POSITION_TEXTURE_SIZE, spriteScale,
           this.viewportPx?.y ?? 0, this.camera.projectionMatrix?.elements[5] ?? 0,
-          this.photoGridAspect, this.photoLinearP95) : 1;
+          this.photoGridAspect, this.photoLinearP95)
+        : this.videoTexture && this.useTextureColor ? computeVideoEnergy(this.videoAspect * (videoWindow
+          ? (videoWindow.x1 - videoWindow.x0) / (videoWindow.y1 - videoWindow.y0) : 1), this.videoLinearP95) : 1;
     }
 
   }
@@ -1307,6 +1373,44 @@ setPointsMaterial(material: THREE.Material) {
     };
   }
 
+  private onPicture?: (mediaTime: number) => void;
+  private pinned: { frame: VideoFrame; texture: THREE.VideoTexture; video: HTMLVideoElement } | null = null;
+  private pinnedTime = Number.NaN;
+  private pinnedVersion = -1;
+
+  /**
+   * Uploaded video: draw one known decoded picture and report its media time first. While the page
+   * is busy the element already holds a picture 1-3 frames newer than its last frame callback said,
+   * so a mask looked up by that time would sit beside the subject. Null returns to the element.
+   */
+  followPicture(report: ((mediaTime: number) => void) | null) {
+    this.onPicture = report ?? undefined;
+    this.pinnedTime = Number.NaN;
+  }
+
+  private pinPicture() {
+    const texture = this.videoTexture, video = this.videoElement;
+    if (!this.onPicture || !texture || !video || video.paused || video.seeking || video.readyState < 2) return;
+    let frame: VideoFrame;
+    try { frame = takePicture(video); } catch { return; } // no picture to take right now
+    (texture as THREE.Texture).image = frame;
+    if (frame.timestamp !== this.pinnedTime) {
+      this.pinnedTime = frame.timestamp;
+      texture.needsUpdate = true;
+      this.pinnedVersion = texture.version;
+    } else texture.version = this.pinnedVersion; // the late frame callback announces a picture already uploaded
+    this.pinned = { frame, texture, video };
+    this.onPicture(frame.timestamp / 1e6);
+  }
+
+  private releasePicture() {
+    if (!this.pinned) return;
+    const { frame, texture, video } = this.pinned;
+    this.pinned = null;
+    (texture as THREE.Texture).image = video;
+    frame.close();
+  }
+
   /** Offset in source coordinates. Texture upload flips Y once. */
   setVideoLiveMask(mask: { data: Float32Array; width: number; height: number } | null,
     dx = 0, dy = 0, lost = false): boolean {
@@ -1364,6 +1468,7 @@ setPointsMaterial(material: THREE.Material) {
     this.videoTexture?.dispose();
     this.videoTexture = null;
     this.videoSamplingWindow = null;
+    this.videoLinearP95 = 0;
     this.videoElement = video;
     if (!video) {
       this.videoWorldHeight = POINTS_WORLD_HEIGHT;
@@ -1448,6 +1553,7 @@ setPointsMaterial(material: THREE.Material) {
     // GÃœN B: fotoÄŸraf bÄ±rakÄ±ldÄ± â†’ kabuk mesh gÃ¼ncel deÄŸil (video/boÅŸ
     // kaynak sÃ¶zleÅŸmesinde dÃ¶kÃ¼lÃ¼r; solid kaldÄ±ysa nokta bulutu geri dÃ¶ner).
     this.setShellGeometry(null);
+    this.clearHiddenSurface();
     this.pushSharedUniformsAll();
   }
 
@@ -1507,6 +1613,11 @@ setPointsMaterial(material: THREE.Material) {
         POSITION_TEXTURE_SIZE,
         this.splatObject.textures.b.image.data as Float32Array,
       );
+    }
+    if (this.photoRayDistance) {
+      const { a, b } = this.splatObject.textures;
+      splatlariIsinaOturt(a.image.data as Float32Array, b.image.data as Float32Array, count,
+        this.photoRayDistance, this.portraitDelta?.image.data as Float32Array | undefined);
     }
     this.splatObject.syncFromTextures(count);
     if (this.renderModes) this.pushSharedUniformsAll();
@@ -1969,7 +2080,7 @@ if (entry && entry.material !== this.pointsMaterial) {
     // en-boydan gelir. Video oranı bu dikdörtgene SIĞDIRILIR (contain) —
     // kırpmak kadrajın kenarını yutardı, esnetmek geometriyi yalan söylerdi.
     const dist = 2;
-    const viewH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
+    const viewH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2) / (this.camera.zoom || 1);
     const viewW = viewH * this.camera.aspect;
     const vw = this.videoElement.videoWidth || 16;
     const vh = this.videoElement.videoHeight || 9;
@@ -2124,6 +2235,55 @@ if (entry && entry.material !== this.pointsMaterial) {
     this.metricPhotoGeometry = this.videoTexture ? null : geometry;
   }
 
+  /** Layer maps use full-source UVs, so an active layer edit samples the full frame. */
+  private get layerEdit() {
+    return this.layerGap > 0 || this.layerVisible.x !== 1 || this.layerVisible.y !== 1 || this.layerVisible.z !== 1;
+  }
+
+  /** What the particle surface of this video depth frame depends on; null for photos. */
+  videoSurfaceInput(data: Float32Array, width: number, height: number,
+    mask: { data: Float32Array; width: number; height: number } | null, relief: boolean,
+    flowConfidence: Float32Array | null | undefined, face: YuzRolyefi | null): VideoSurfaceInput | null {
+    if (!this.videoTexture) return null;
+    // Cloud aspect from the source video, not from the depth grid: prepared and live depth use
+    // different grids and the cloud width pumped at every change (F7).
+    // The texture may hold one decoded picture (pinPicture), so the size comes from the element.
+    const source = this.videoElement ?? this.videoTexture.image as HTMLVideoElement | undefined;
+    const aspect = source?.videoWidth && source.videoHeight ? source.videoWidth / source.videoHeight : width / height;
+    const fullScene = !this.objectSeparation;
+    return {
+      data, width, height, mask, relief, face, fullScene, aspect,
+      flowConfidence: flowConfidence ?? null,
+      fullWindow: this.layerEdit || this.trackedShell,
+      depthRatio: this.videoDerinlikOrani,
+      edgeCleanup: this.videoEdgeCleanupStrength,
+      windowPad: this.trackVideoFrame && this.realtimeVideoPlaying() && this.objectSeparation ? 0.125 : undefined,
+      // An active layer edit samples in setDepth, after its layers are known.
+      grid: this.layerEdit ? 0 : this.videoGrid,
+      worldHeight: POINTS_WORLD_HEIGHT, depthRange: POINTS_DEPTH_RANGE,
+      curvature: VOLUME_CURVATURE, cameraDistance: DEFAULT_CAMERA_DISTANCE,
+    };
+  }
+
+  /** Particle grid side of a video depth frame: playing splats use a quarter of the points, and a
+   * playing solid surface has its own mesh and no particles. */
+  private get videoGrid() {
+    if (this.videoElement?.paused !== false) return POSITION_TEXTURE_SIZE;
+    if (this.splatObject && (this.renderModeName === 'splat' || (this.renderModeName === 'crystal' && this.crystalSplatMaterial)))
+      return POSITION_TEXTURE_SIZE / 2;
+    return this.renderModeName === 'solid' && (this.trackedShell || !this.objectSeparation) ? 0 : POSITION_TEXTURE_SIZE;
+  }
+
+  /** The solid surface that the presented mask clips in the shader. */
+  private get trackedShell() {
+    return this.renderModeName === 'solid' && !!this.videoTexture
+      && this.objectSeparation && !!this.trackVideoFrame && this.realtimeVideoPlaying();
+  }
+
+  get videoSurfaceState(): VideoSurfaceState {
+    return { window: this.videoSamplingWindow, faceSpan: this.videoYuzSpan };
+  }
+
   /** Depth sÃ¶zleÅŸmesi: R32F, 0=uzak/1=yakÄ±n, satÄ±r 0 = Ã¼st. Flip yalnÄ±zca burada. */
   setDepth(
     data: Float32Array,
@@ -2136,13 +2296,28 @@ if (entry && entry.material !== this.pointsMaterial) {
     videoFlowConfidence?: Float32Array,
     /** Photo only: model confidence before dilation, maskWidth x maskHeight. Follows `foregroundMask` exactly. */
     colorConfidence?: Float32Array,
+    /** Video only: the surface of exactly these inputs, computed while the picture was not on screen yet. */
+    prepared?: PreparedSurface | null,
   ) {
     if (this.videoTexture) this.metricPhotoGeometry = null;
+    const surfaceInput = this.videoSurfaceInput(data, width, height,
+      foregroundMask && maskWidth && maskHeight ? { data: foregroundMask, width: maskWidth, height: maskHeight } : null,
+      !!videoFrame, videoFlowConfidence, this.yuzRolyefi);
+    // Playing splats never upload a particle home texture.
+    const compact = !!surfaceInput && this.videoGrid === POSITION_TEXTURE_SIZE / 2;
+    const meshOnly = !!surfaceInput && this.videoGrid === 0;
+    if (compact) this.videoSplatHome ??= new Float32Array(POSITION_TEXTURE_SIZE ** 2);
+    else this.videoSplatHome = undefined;
+    const surfaceTarget = this.videoSplatHome ?? this.homeTexture.image.data as Float32Array;
+    const ready = surfaceInput && prepared && sameSurfaceInput(prepared.input, surfaceInput);
+    const surface = ready ? prepared.surface : surfaceInput && computeVideoSurface(surfaceInput,
+      { window: this.videoSamplingWindow, faceSpan: this.videoYuzSpan }, surfaceTarget);
+    if (surfaceInput) videoStats[ready ? 'surfacesReady' : 'surfacesInline']++;
     // Nesne maskesi (segmentation.ts) depth ile aynÄ± boyutta deÄŸilse (letterbox
     // yuvarlama farklarÄ±) depth boyutuna yeniden Ã¶rneklenir â€” siluet AND koÅŸulu
     // piksel-piksel hizalÄ± yÃ¼rÃ¼sÃ¼n.
-    let mask: Float32Array | undefined;
-    if (foregroundMask && maskWidth && maskHeight) {
+    let mask = surface?.mask;
+    if (!surface && foregroundMask && maskWidth && maskHeight) {
       mask =
         maskWidth === width && maskHeight === height
           ? foregroundMask
@@ -2201,15 +2376,12 @@ if (entry && entry.material !== this.pointsMaterial) {
     // Bulut en-boyu KAYNAK videodan: hazır derinlik 266x154 (1.727), canlı V2
     // başka bir ızgara; derinlik boyutundan alınınca bulut genişliği her
     // geçişte "pompalıyordu" (inceleme F7).
-    const source = this.videoTexture?.image as HTMLVideoElement | undefined;
-    const sourceAspect = source?.videoWidth && source.videoHeight
-      ? source.videoWidth / source.videoHeight : width / height;
+    const sourceAspect = surfaceInput?.aspect ?? width / height;
     const videoWorldHeight = this.videoTexture ? POINTS_WORLD_HEIGHT : undefined;
     const fullVideoScene = !!this.videoTexture && !this.objectSeparation;
     // Keep the previous depth frame's silhouette out of the moving mesh. The
     // fragment shader clips a complete surface against the presented mask.
-    const trackedShell = this.renderModeName === 'solid' && !!this.videoTexture
-      && this.objectSeparation && !!this.trackVideoFrame && this.realtimeVideoPlaying();
+    const trackedShell = this.trackedShell;
     if (trackedShell && mask) {
       if (this.videoShellMask?.image.width !== width || this.videoShellMask.image.height !== height) {
         this.videoShellMask?.dispose();
@@ -2223,16 +2395,12 @@ if (entry && entry.material !== this.pointsMaterial) {
       this.videoShellMask = undefined;
     }
     if (this.videoTexture) {
-      // Layer maps use full-source UVs. Keep their existing optional editing
-      // contract by using full-frame sampling while a layer edit is active.
-      const layerEdit = this.layerGap > 0 || this.layerVisible.x !== 1
-        || this.layerVisible.y !== 1 || this.layerVisible.z !== 1;
-      this.videoSamplingWindow = layerEdit || fullVideoScene || trackedShell ? null
-        : maskeBboxPenceresi(mask, width, height,
-          this.trackVideoFrame && this.realtimeVideoPlaying() && this.objectSeparation ? 0.125 : undefined,
-          undefined, this.videoSamplingWindow);
+      this.videoSamplingWindow = surface!.state.window;
+      this.videoYuzSpan = surface!.state.faceSpan;
       this.videoWorldHeight = POINTS_WORLD_HEIGHT;
       this.videoAspect = sourceAspect;
+      if (this.pictureFill) this.updatePhotoCameraLens();
+      if (videoFrame) this.measureVideoEnergy(videoFrame.data);
       if (this.renderModes) this.pushSharedUniformsAll();
     }
     // NESNE AYIRMA (yoğunluk): grid bütçesi (384×384, sabit) AÇIKKEN bile
@@ -2263,7 +2431,7 @@ if (entry && entry.material !== this.pointsMaterial) {
     // Metrik yolda yüz rölyefi metrik derinliğe işlenir (aşağıdaki görüntü-derinliği yolu yerine).
     const metric = this.metricPhotoGeometry && this.yuzRolyefi && this.metricPhotoGeometry.width === width
       && this.metricPhotoGeometry.height === height
-      ? metrikYuzRolyefi(this.metricPhotoGeometry, this.yuzRolyefi) : this.metricPhotoGeometry;
+      ? yuzler(this.yuzRolyefi).reduce(metrikYuzRolyefi, this.metricPhotoGeometry) : this.metricPhotoGeometry;
     const metricCropRect = metric && (crop.depthWidth !== width || crop.depthHeight !== height) && mask
       ? computeMaskCropRect(mask, width, height) : null;
     const metricProjection = metric && metric.width === width && metric.height === height
@@ -2273,23 +2441,24 @@ if (entry && entry.material !== this.pointsMaterial) {
       ? { projection: metricProjection, geometry: metricCropRect ? cropMetricPhotoGeometry(metric, metricCropRect) : metric } : null);
     // Keep the cached source intact for toggles and calibrated camera paths.
     const fullScene = fullVideoScene || (fullPhotoScene && !metricProjection);
-    if (fullScene) crop.depth = sceneRelief(crop.depth);
-    if (this.videoTexture && videoFrame) crop.depth = videoRelief(crop.depth, width, height);
+    if (surface) crop.depth = surface.depth;
+    else if (fullScene) crop.depth = sceneRelief(crop.depth);
     // YÜZ RÖLYEFİ (yalnız fotoğraf): kırpmadan SONRA, örneklemeden ÖNCE derinliğe işlenir —
     // konum, renk ve kabuk aynı derinliği görür. Ölçek motorun kendi dünya eşlemesinden:
     // 1 derinlik birimi = zSpan dünya = zSpan·kırpımYüksekliği/(2·halfH) piksel.
-    const rolyefler = [this.yuzRolyefi].filter(
-      (r): r is YuzRolyefi => !!r && r.rel.length === width * height,
-    );
+    const rolyefler = (this.yuzRolyefi ? yuzler(this.yuzRolyefi) : []).filter((r) => r.rel.length === width * height);
     // Yüz rölyefi fiziksel şekli verir; kenar dökümü orada ikinci kez geriye bükmesin (sampler.ts).
-    let yuzKorumasi: Float32Array | undefined;
+    let yuzKorumasi = surface?.fillGuard;
     this.portraitDelta?.dispose();
     this.portraitDelta = undefined;
-    if (rolyefler.length && !metricProjection) {
+    if (!surface && rolyefler.length && !metricProjection) {
       const rect = crop.depthWidth !== width || crop.depthHeight !== height
         ? (mask ? computeMaskCropRect(mask, width, height) : null) : null;
       const kes = (a: Float32Array) => (rect ? cropChannels(a, width, height, 1, rect).data : a);
       const halfH = POINTS_WORLD_HEIGHT / 2;
+      const guard = kes(yuzAgirligi(this.yuzRolyefi!));
+      if (guard.length === crop.depthWidth * crop.depthHeight) yuzKorumasi = guard;
+      let portrait: Float32Array | null = null;
       for (const r0 of rolyefler) {
         const rol: YuzRolyefi = {
           otomatikGuc: r0.otomatikGuc, sacPayi: r0.sacPayi,
@@ -2298,24 +2467,19 @@ if (entry && entry.material !== this.pointsMaterial) {
           ...(r0.duzlem ? { duzlem: kes(r0.duzlem) } : {}),
         };
         if (rol.rel.length !== crop.depthWidth * crop.depthHeight) continue;
-        yuzKorumasi = rol.agirlik;
-        // Video: the span follows the silhouette's width, which moves slowly; rebuilding the silhouette
-        // for it on every depth frame cost ~20 ms, so it is refreshed every 8th frame.
-        if (this.videoTexture && !fullVideoScene && (this.videoYuzSpan === null || this.videoYuzSpan.kalan-- <= 0 || this.videoYuzSpan.boyut !== width * height)) {
-          this.videoYuzSpan = { boyut: width * height, kalan: 7, deger: videoZSpan(crop.depth, crop.depthWidth, crop.depthHeight,
-            crop.mask ?? null, halfH, POINTS_DEPTH_RANGE, sourceAspect, this.videoDerinlikOrani) };
-        }
-        const zSpan = fullScene ? POINTS_DEPTH_RANGE : this.videoTexture
-          ? this.videoYuzSpan!.deger
+        const zSpan = fullScene ? POINTS_DEPTH_RANGE
           : subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask ?? null, halfH, POINTS_DEPTH_RANGE);
         crop.depth = yuzRolyefiUygula(crop.depth, crop.depthWidth, crop.depthHeight, rol, (zSpan * crop.depthHeight) / (2 * halfH));
         if (fullPhotoScene && rol.otomatikGuc !== undefined) {
-          const delta = portraitCorrection(crop.depth,crop.depthWidth,crop.depthHeight,rol,DEFAULT_CAMERA_DISTANCE,mask);
-          if (delta) {
-            const n = POSITION_TEXTURE_SIZE;
-            this.portraitDelta = createDepthTexture(resampleBilinear(delta,crop.depthWidth,crop.depthHeight,n,n),n,n);
-          }
+          // The subject's contact with the floor is measured once, from the main face.
+          const delta = portraitCorrection(crop.depth,crop.depthWidth,crop.depthHeight,rol,DEFAULT_CAMERA_DISTANCE,portrait ? null : mask);
+          if (portrait && delta) for (let i = 0; i < delta.length; i++) portrait[i] = portrait[i] * (1 - rol.agirlik[i]) + delta[i];
+          else portrait ??= delta;
         }
+      }
+      if (portrait) {
+        const n = POSITION_TEXTURE_SIZE;
+        this.portraitDelta = createDepthTexture(resampleBilinear(portrait,crop.depthWidth,crop.depthHeight,n,n),n,n);
       }
     }
     this.layerInput = { depth: crop.depth, width: crop.depthWidth, height: crop.depthHeight, mask: crop.mask };
@@ -2330,13 +2494,10 @@ if (entry && entry.material !== this.pointsMaterial) {
     const photoProjection = metricProjection ?? (fullPhotoScene
       ? createFullPhotoProjection(crop.depth, crop.depthWidth, crop.depthHeight, POINTS_WORLD_HEIGHT, POINTS_DEPTH_RANGE)
       : null);
-    const compact = this.videoTexture && this.videoElement?.paused === false && this.splatObject
-      && (this.renderModeName === 'splat' || (this.renderModeName === 'crystal' && this.crystalSplatMaterial));
-    if (compact) this.videoSplatHome ??= new Float32Array(POSITION_TEXTURE_SIZE ** 2);
-    else this.videoSplatHome = undefined;
-    const meshOnly = this.videoElement?.paused === false && this.renderModeName === 'solid'
-      && (trackedShell || fullVideoScene);
-    if (!meshOnly) fillPositionsFromDepth(this.homeTexture, crop.depth, crop.depthWidth, crop.depthHeight, {
+    if (surface?.positions) {
+      if (surface.positions !== surfaceTarget) surfaceTarget.set(surface.positions);
+      if (!compact) this.homeTexture.needsUpdate = true;
+    } else if (!meshOnly) fillPositionsFromDepth(this.homeTexture, crop.depth, crop.depthWidth, crop.depthHeight, {
       videoSplatTarget: this.videoSplatHome,
       layers: this.layers ?? undefined,
       layerGap: this.layerGap,
@@ -2390,7 +2551,9 @@ if (this.photoData) {
         ? createFullPhotoProjection(crop.depth, crop.depthWidth, crop.depthHeight, POINTS_WORLD_HEIGHT,
           POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE)
         : photoProjection;
-      const shellData = shellProjection ? buildMetricPhotoShell(shellProjection) : buildShellMesh(crop.depth, crop.depthWidth, crop.depthHeight, {
+      // Same rule as video: a cell across a depth step continues the surface behind it instead of leaving a hole.
+      const shellData = shellProjection ? buildMetricPhotoShell(shellProjection, undefined,
+        fullScene ? { cameraDistance: DEFAULT_CAMERA_DISTANCE, near: false, steepOnly: true } : undefined) : buildShellMesh(crop.depth, crop.depthWidth, crop.depthHeight, {
           // Ayırma KAPALIYKEN kabuk maskeyle kesilmez ("tüm sahne"); toggle setDepth'i yeniden çağırır.
           foregroundMask: kabukMaskesi(crop.mask, this.objectSeparation),
           edgeFillGuard: yuzKorumasi,
@@ -2398,11 +2561,26 @@ if (this.photoData) {
           layers: this.layers ?? undefined,
           layerGap: this.layerGap,
         });
+      if (!shellProjection && shellData && this.photoRayDistance) {
+        const p = shellData.positions;
+        for (let i = 0; i < p.length; i += 3) {
+          const ray = 1 - p[i + 2] / this.photoRayDistance;
+          p[i] *= ray;
+          p[i + 1] *= ray;
+        }
+      }
       if (photoProjection && shellData && this.layers && this.layerGap) {
         applyShellLayerGap(shellData.positions, shellData.uvs, this.layers, this.layerGap);
         shellData.indices = layerShellIndices(shellData.indices, shellData.uvs, this.layers);
       }
       this.setShellGeometry(shellData);
+      this.clearHiddenSurface();
+      if (fullPhotoScene && !metricProjection && !this.layerGap) this.hiddenInput = {
+        depth: crop.depth, width: crop.depthWidth, height: crop.depthHeight, mask,
+        rgb: this.photoData, rgbWidth: this.photoWidth, rgbHeight: this.photoHeight,
+        worldHeight: POINTS_WORLD_HEIGHT, depthRange: POINTS_DEPTH_RANGE, aspect: sourceAspect,
+        cameraDistance: DEFAULT_CAMERA_DISTANCE,
+      };
     }
     // Keep captured RGBA at its native resolution. Both live and paired
     // sources use identical source UVs, with bilinear filtering on the GPU.
@@ -2425,8 +2603,10 @@ if (this.photoData) {
     if (this.videoTexture && Engine.usesShellMesh(this.renderModeName)
       && !(this.renderModeName === 'crystal' && this.splatObject?.ready)) {
       const shell = fullVideoScene || trackedShell
-        ? buildMetricPhotoShell(createFullPhotoProjection(crop.depth, width, height, POINTS_WORLD_HEIGHT,
-          POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE), 96)
+        ? buildMetricPhotoShell(createFullPhotoProjection(trackedShell && mask ? subjectDepth(crop.depth, mask) : crop.depth, width, height, POINTS_WORLD_HEIGHT,
+          POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE), 96,
+          // The mask cuts the tracked subject in the shader, so there the cell continues the subject.
+          { cameraDistance: DEFAULT_CAMERA_DISTANCE, near: trackedShell && !!mask })
         : buildShellMesh(data, width, height, {
         gridSize: 96, depthScale: 1, importanceSampling: false,
         foregroundMask: kabukMaskesi(mask, this.objectSeparation), referenceVideo: { aspect: sourceAspect, depthRatio: this.videoDerinlikOrani },
@@ -2484,7 +2664,6 @@ if (this.photoData) {
   setVideoDerinlikOrani(oran: number | undefined) {
     if (this.videoDerinlikOrani === oran) return;
     this.videoDerinlikOrani = oran;
-    this.videoYuzSpan = null; // yüz rölyefi birimi aynı zSpan'dan: önbellek yenilensin
   }
 
   setSahneDerinligi(data: Float32Array | null) {
@@ -2496,13 +2675,16 @@ if (this.photoData) {
     this.sahneDerinligi = null;
     // Tur 12: eski renk Ã¶nbelleÄŸi tamamen temizlenir (hayalet yok).
     this.releasePhoto();
-    const width = source instanceof HTMLCanvasElement ? source.width : source.naturalWidth;
-    const height = source instanceof HTMLCanvasElement ? source.height : source.naturalHeight;
+    const fullWidth = source instanceof HTMLCanvasElement ? source.width : source.naturalWidth;
+    const fullHeight = source instanceof HTMLCanvasElement ? source.height : source.naturalHeight;
+    const fit = Math.min(1, PHOTO_DATA_EDGE / Math.max(fullWidth, fullHeight));
+    const width = Math.max(1, Math.round(fullWidth * fit));
+    const height = Math.max(1, Math.round(fullHeight * fit));
     const canvas = document.createElement('canvas');
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    ctx.drawImage(source, 0, 0);
+    drawReduced(ctx, source, fullWidth, fullHeight, width, height);
     const px = ctx.getImageData(0, 0, width, height).data;
     const rgb = new Float32Array(width * height * 3);
     for (let i = 0, k = 0; i < px.length; i += 4, k += 3) {
@@ -2511,18 +2693,18 @@ if (this.photoData) {
       rgb[k + 2] = px[i + 2] / 255;
     }
     this.photoData = rgb;
-    // Full-scene UVs are source UVs. Keep one bounded, mipmapped colour
-    // surface for tilted views only, independent of the 512² geometry grid.
+    // Full-scene UVs are source UVs. Keep one bounded, mipmapped colour surface for the
+    // photo shell and for tilted views, independent of the 512² geometry grid.
     if (Math.max(width, height) > 512 && width * height > 0) {
-      const scale = Math.min(1, 1536 / Math.max(width, height));
+      const scale = Math.min(1, PHOTO_DETAIL_EDGE / Math.max(width, height));
       if (scale < 1) {
         canvas.width = Math.max(1, Math.round(width * scale));
         canvas.height = Math.max(1, Math.round(height * scale));
-        ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+        drawReduced(ctx, source, fullWidth, fullHeight, canvas.width, canvas.height);
       }
       this.photoDetail = new THREE.CanvasTexture(canvas);
       this.photoDetail.colorSpace = THREE.SRGBColorSpace;
+      this.photoDetail.anisotropy = 4;
     }
     this.photoWidth = width;
     this.photoHeight = height;
@@ -2558,6 +2740,12 @@ depth,
   }
 
   /** Read the actual sampled foreground once, never on the render/video loop. */
+  /** Exposure of the additive video points, from one picture of the video. */
+  measureVideoEnergy(rgba: ArrayLike<number>) {
+    const p95 = linearP95(rgba);
+    this.videoLinearP95 += (p95 - this.videoLinearP95) * (this.videoLinearP95 ? 0.25 : 1);
+  }
+
   private measurePhotoEnergy(aspect: number) {
     const colors = this.imageColorTexture!.image.data as Uint8Array;
     const positions = this.homeTexture.image.data as Float32Array;
@@ -2580,6 +2768,7 @@ depth,
     const srgb = bin / 255;
     this.photoLinearP95 = srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
     this.photoGridAspect = aspect;
+    if (this.pictureFill) this.updatePhotoCameraLens();
   }
 
   /** Keep an inpainted, silhouette-only image behind the photo point cloud. */
@@ -2870,11 +3059,24 @@ depth,
     this.rebaseSway();
   }
 
+  /** Full screen: the picture, about half the view high because the panels need room, fills the view.
+   *  Zoom keeps the pose and the relief; a closer camera would exaggerate the perspective. */
+  setPictureFill(on: boolean) {
+    this.pictureFill = on ? this.camera.position.distanceTo(this.controls.target)
+      / this.cameraHome.pos.distanceTo(this.cameraHome.target) : 0;
+    this.resize();
+  }
+
   private updatePhotoCameraLens() {
-    if (this.photoCapture) {
-      const cfg = photoReferenceCamera(this.photoCapture.projection,this.photoCapture.geometry,this.camera.aspect);
+    const cfg = this.photoCapture && photoReferenceCamera(this.photoCapture.projection,this.photoCapture.geometry,this.camera.aspect);
+    // Share of the view that the picture takes without zoom.
+    const high = cfg ? cfg.frameHeight : POINTS_WORLD_HEIGHT / (2 * DEFAULT_CAMERA_DISTANCE * Math.tan(Math.PI / 6));
+    const wide = cfg ? cfg.frameWidth : high * (this.videoTexture ? this.videoAspect : this.photoGridAspect) / this.camera.aspect;
+    const zoom = this.camera.zoom = this.pictureFill ? Math.max(1, 0.95 * this.pictureFill / Math.max(high, wide)) : 1;
+    if (cfg) {
       this.camera.fov = cfg.fov;
-      this.camera.setViewOffset(this.camera.aspect*1000,1000,cfg.offsetX*this.camera.aspect*1000,cfg.offsetY*1000,this.camera.aspect*1000,1000);
+      // The offset is a share of the zoomed view: scaled along, or the picture leaves the middle.
+      this.camera.setViewOffset(this.camera.aspect*1000,1000,cfg.offsetX*zoom*this.camera.aspect*1000,cfg.offsetY*zoom*1000,this.camera.aspect*1000,1000);
     }
     this.camera.updateProjectionMatrix();
   }
@@ -2947,6 +3149,7 @@ this.simulation.dispose();
     this.videoShellMask?.dispose();
     this.photoSurface?.geometry.dispose();
     this.clearCheekSurface();
+    this.clearHiddenSurface();
     this.photoDetail?.dispose();
     this.photoSurface?.material.dispose();
     this.portraitDelta?.dispose();

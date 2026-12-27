@@ -4,12 +4,17 @@ export interface OrneklemePenceresi {
   y0: number;
   x1: number;
   y1: number;
+  /** Depth frames in a row for which this window was larger than the subject needs. */
+  spare?: number;
 }
 
 /** Pencere kuantumu — bbox bu ızgaraya yuvarlanır (kararlılık, aşağıya bak). */
 export const PENCERE_KUANTUM = 1 / 32;
 /** Pencere payı (kadraj kesri) — siluet kenarı pencerenin tam dibinde kalmasın. */
 export const PENCERE_PAY = 0.06;
+/** A window shrinks only after being too large for this many depth frames in a row (~2.5-8 s). A few wrong mask
+ *  pixels that come and go moved the edge of the visible picture by a third, four times in ten seconds. */
+export const PENCERE_BEKLEME = 24;
 
 /**
  * Maskenin sınırlayıcı kutusundan örnekleme penceresi üretir.
@@ -84,7 +89,11 @@ export function maskeBboxPenceresi(
       ny0 - onceki.y0 > bos ||
       onceki.x1 - nx1 > bos ||
       onceki.y1 - ny1 > bos;
-    if (kapsiyor && !savurgan) return onceki;
+    const spare = savurgan ? (onceki.spare ?? 0) + 1 : 0;
+    if (kapsiyor && spare === (onceki.spare ?? 0)) return onceki;
+    // Growing on one side leaves the others where they are.
+    if (spare < PENCERE_BEKLEME) return kapsiyor ? { ...onceki, spare } : { x0: Math.min(pen.x0, onceki.x0), y0: Math.min(pen.y0, onceki.y0),
+      x1: Math.max(pen.x1, onceki.x1), y1: Math.max(pen.y1, onceki.y1), spare };
   }
   return pen;
 }

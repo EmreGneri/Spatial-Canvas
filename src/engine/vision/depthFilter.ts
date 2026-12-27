@@ -34,16 +34,20 @@ export function createDepthFilter() {
         resolve(result);
       };
       try {
-        if (!worker) {
-          worker = new Worker(new URL('./depthFilterWorker.ts', import.meta.url), {type:'module'});
-          worker.onmessage = (message: MessageEvent<FilterResponse>) => finish?.(message.data);
-          worker.onerror = worker.onmessageerror = stop;
-        }
-        worker.postMessage(request);
+        worker!.postMessage(request);
       } catch {
         stop();
       }
     });
+  }
+  // Started now, while the depth model loads: its modules take 0.3-0.8 s, more on a busy machine, and
+  // the first depth frame would wait for them (or time out and filter on the page from then on).
+  try {
+    worker = new Worker(new URL('./depthFilterWorker.ts', import.meta.url), {type:'module'});
+    worker.onmessage = (message: MessageEvent<FilterResponse>) => finish?.(message.data);
+    worker.onerror = worker.onmessageerror = stop;
+  } catch {
+    stop();
   }
   return { run, stop };
 }

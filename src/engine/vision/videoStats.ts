@@ -2,10 +2,15 @@ import type { LiveFlowField } from './liveDepthFlow.ts';
 
 /** Ölçüm sayaçları (yalnız artırılır; DEV'de window.__videoStats ile okunur). */
 export const videoStats = {
-  fallbacks: 0, liveInfers: 0, interpolations: 0, interpolatedApplied: 0,
+  tinyFrames: 0, tinyErrors: 0, smallFrames: 0,
+  fallbacks: 0, liveInfers: 0, interpolations: 0, interpolatedApplied: 0, interpolatedLate: 0,
+  /** Media time of the picture whose geometry is on screen. */
+  geometryTime: Number.NaN,
   preparedFrames: 0, captures: 0, captureMs: 0,
   /** Depth frames handed to the Worker whose fast person mask was not back in time (mask kept as is). */
   fastMaskMisses: 0,
+  /** Particle surfaces shown as computed ahead of their picture / computed in the page when shown. */
+  surfacesReady: 0, surfacesInline: 0,
   advanceApplied: 0, advanceFallbacks: 0, advanceMs: 0, advanceCoverage: 0, advanceSteps: 0,
   advanceLast: null as { field: LiveFlowField; k: number; target: number; data: Float32Array } | null,
   /** Live video mask jobs: request -> compute done -> first render with it (null = not rendered). */

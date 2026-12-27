@@ -156,7 +156,9 @@ export type PointCloudMaterial = THREE.ShaderMaterial & {
 /** Position grid the photo brightness/bloom profile (modKalite.ts) was calibrated on. */
 const PHOTO_TUNED_GRID = 384;
 
-/** Cap the bright photo tail before additive overlap compresses its tonal detail. */
+/** Bring the summed discs to the photo's own brightness. Where they pile up, the bright tail is capped before
+ * the overlap compresses its tonal detail. Where a larger screen spreads them apart (their size is in physical
+ * pixels), they gain the lost energy, up to the point where a single disc is as bright as its photo pixel. */
 export function computePhotoEnergy(
   grid: number, dprScale: number, bufferHeight: number,
   projectionY: number, aspect: number, linearP95: number,
@@ -168,7 +170,8 @@ export function computePhotoEnergy(
   const focalPx = 0.5 * projectionY * bufferHeight;
   const overlap = discEnergy * (PHOTO_TUNED_GRID / grid) ** 2
     * (grid * dprScale / focalPx) ** 2 / aspect;
-  return Math.min(1, 1 / (overlap * linearP95));
+  const gain = Math.max(1, Math.min((grid / PHOTO_TUNED_GRID) ** 2, 1 / overlap));
+  return Math.min(gain, 1 / (overlap * linearP95));
 }
 
 const VERTEX = /* glsl */ `
@@ -504,7 +507,7 @@ const FRAGMENT = /* glsl */ `
     // 512x512 grid must deposit the same energy per pixel or the whole subject
     // saturates and bloom floods the frame. Video keeps the reference sprite.
     alpha *= mix(PHOTO_GRID_ENERGY, 1.0, step(0.5, uVideoFootprint));
-    alpha *= mix(uPhotoEnergy, 1.0, step(0.5, uVideoFootprint));
+    alpha *= uPhotoEnergy;
     // Photo seen from the side: more points land on one pixel. The plate's per-pixel foreshortening is
     // |n.ray| / cos(off-axis angle); the bare ray term would also darken a zoomed front view's edges.
     vec3 viewRay = normalize(vViewDir);

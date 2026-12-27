@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL, VIDEO_SPLAT_GLSL } from './sourceColor.ts';
+import { SOURCE_COLOR_GLSL, LIVE_MASK_GLSL, SHELL_DETAIL_GLSL, TORN_GLSL, VIDEO_SPLAT_GLSL } from './sourceColor.ts';
 import type { ParamDef } from '../engine/params';
 
 /**
@@ -193,6 +193,8 @@ const CRYSTAL_FRAGMENT = /* glsl */ `
   uniform sampler2D uImageTexture;
   ${SOURCE_COLOR_GLSL}
   ${LIVE_MASK_GLSL}
+  ${TORN_GLSL}
+  ${SHELL_DETAIL_GLSL}
   uniform float uHasImage;
 ${CRYSTAL_UNIFORM_GLSL}
 
@@ -218,7 +220,9 @@ ${CRYSTAL_SHADING_GLSL}
     if (dot(N, V) < 0.0) N = -N; // arka yüzler ters normal taşıyabilir
 
     if (presentedOpacity(vUv, 1.0, 0.0) < 0.5) discard;
-    vec3 base = uHasImage > 0.5 ? decodeSourceColor(texture2D(uImageTexture, sourceColorUv(vUv))).rgb : vec3(0.55, 0.62, 0.72);
+    // The mesh is not transformed, so the inverse view gives its own z back.
+    if (uReveal > 0.0 && tornAt(vUv, dot(viewMatrix[2].xyz, vViewPos) + cameraPosition.z, 0.08) > 0.5) discard;
+    vec3 base = uHasImage > 0.5 ? shellColor(vUv, decodeSourceColor(texture2D(uImageTexture, sourceColorUv(vUv))).rgb) : vec3(0.55, 0.62, 0.72);
     base *= uTintColor;
 
     vec3 col = crystalShade(N, V, base, max(0.0, -vViewPos.z));

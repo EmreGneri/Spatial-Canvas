@@ -221,8 +221,9 @@ export function createImageColorTexture(): THREE.DataTexture {
   const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.flipY = true; // v=1 → üst satır (y-flip politikası: yalnızca burada)
   tex.colorSpace = THREE.SRGBColorSpace; // sRGB enkode fotoğraf → doğru ton
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
+  // Particles read texel centres, where both filters agree; the shell of Solid and Crystal reads between them.
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = false;
   tex.needsUpdate = true;
   return tex;
@@ -273,6 +274,7 @@ export function fillImageColorTexture(
     foregroundMask: opts.foregroundMask,
     foregroundColorIsolation: opts.foregroundColorIsolation,
     foregroundColorMask: opts.foregroundColorMask,
+    areaAverage: true,
   };
   // Reuse the 3 MiB sampling grid for each video texture.
   const scratch = opts.skipAo ? videoColorGrids.get(tex) : undefined;

@@ -1,3 +1,5 @@
+import type { YuzSonucu } from '../engine/vision/yuzTespit.ts';
+
 export interface CategoryFrame { data: Uint8ClampedArray; width: number; height: number }
 export type CategoryEdges = ReturnType<typeof measureCategoryEdges>;
 export interface CategoryInput {
@@ -106,12 +108,11 @@ export function headCropRect(mask: CategoryMask, imageAspect: number) {
 
 /**
  * Second face attempt on the head crop (only when the whole-frame detection found nothing).
- * Returns the face height as a fraction of the IMAGE height, or null.
+ * Returns the face with its landmarks in the whole image, or null.
  */
-export async function headCropFaceHeight(
-  source: Source, mask: CategoryMask,
-  detect: (c: HTMLCanvasElement) => Promise<{ noktalar: readonly { y: number }[] } | null>,
-): Promise<number | null> {
+export async function headCropFace(
+  source: Source, mask: CategoryMask, detect: (c: HTMLCanvasElement) => Promise<YuzSonucu | null>,
+): Promise<YuzSonucu | null> {
   const { w: sw, h: sh } = sourceSize(source);
   const r = headCropRect(mask, sw / sh);
   if (!r) return null;
@@ -122,7 +123,10 @@ export async function headCropFaceHeight(
   canvas.height = Math.max(1, Math.round(ph * scale));
   canvas.getContext('2d')?.drawImage(source, r.x * sw, r.y * sh, pw, ph, 0, 0, canvas.width, canvas.height);
   const face = await detect(canvas);
-  return face ? faceHeightFraction(face.noktalar) * r.h : null;
+  if (!face) return null;
+  // z has the scale of x. Another face in the crop is small and half cut off: left out.
+  return { ...face, genislik: sw, yukseklik: sh, digerleri: undefined,
+    noktalar: face.noktalar.map(({ x, y, z }) => ({ x: r.x + x * r.w, y: r.y + y * r.h, z: z * r.w })) };
 }
 
 /** Collects every classifier input from what the photo path already computed (no extra model call). */

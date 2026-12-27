@@ -178,7 +178,7 @@ export function TrackerOverlay({
 
   return (
     <>
-      <canvas ref={canvasRef} style={overlayStyle} />
+      <canvas ref={canvasRef} className="sahne-cizimi" style={overlayStyle} />
       <div style={panelStyle(settings.accent)}>
         <button type="button" onClick={() => setPanelOpen((o) => !o)} style={headerStyle}>
             <span style={{ color: settings.accent }}>●</span> TRACKER · {count}

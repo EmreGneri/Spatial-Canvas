@@ -3,6 +3,37 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-25 — Fotoğrafta bütün modlar aynı kadrajı çizer (test edilmedi)
+
+Kod okunarak yazıldı; derleme, test, tarayıcı ve ölçüm çalıştırılmadı.
+
+- Kök neden: yalnız Point Cloud fotoğraf konumlarını kamera ışınına oturtuyordu (`xy · (1 − z / 3,5)`). ASCII, Neon ve
+  Splat düz ızgarayı çiziyordu; ayrılmış öznede Solid ve Crystal da. Önden bakışta yakın özne fotoğraftakinden büyük
+  (z = 0,8'de 1,30 kat), uzak arka plan küçük (z = −0,8'de 0,81 kat) çıkıyordu.
+- Kural tek yerde: `Engine.photoRayDistance`. ASCII ve Neon `PHOTO_RAY_POSITION` ile, Splat `splatlariIsinaOturt` ile
+  (sıralama ve dışa aktarım da aynı konumu görür), ayrılmış kabuk `setDepth` içinde uygular. Yandan bakıştaki yüz oranı
+  düzeltmesi (`portraitDelta`) ASCII, Neon ve Splat'a da gelir.
+- Öznenin arkasındaki tahmini yüzeyin Splat'a özel ikinci geometrisi kaldırıldı.
+- Point Cloud parlaklığı: nokta boyutu fiziksel piksel olduğu için büyük/yüksek çözünürlüklü tuvalde noktalar ayrışıp
+  görüntü kararıyordu. `computePhotoEnergy` kaybı artık en çok 1,78 kat geri verir (tek nokta kendi pikselinden parlak
+  olamaz). Üst üste binen noktalarda eski sınır aynen geçerli.
+- Video ve kamera yolu değişmedi.
+
+## 2026-12-24 — Denetimin görsel kalite bulguları (test edilmedi)
+
+Kod okunarak yazıldı; derleme, test, tarayıcı ve ölçüm çalıştırılmadı. Gerekçeler: `docs/audit-20261224.md`.
+
+- Solid/Crystal, ayrılmamış fotoğraf: derinlik basamağındaki hücreler atılmaz, arkadaki yüzeyle doldurulur
+  (`buildMetricPhotoShell`, `steepOnly`). Kabuk rengi 512² ızgara yerine fotoğraf dokusundan gelir (en çok 2048 px).
+- Fotoğraf rengi: hücre başına iki ve daha çok kaynak piksel düşünce hepsinin ortalaması alınır
+  (`sampleImageGrid`, `areaAverage`); ayrılmış öznenin kenarında eski örnekleme kalır. Kaynak 3072 px'e indirilir.
+- Fotoğraf model girdileri yarılayarak küçültülür (`drawReduced`). Video girdileri değişmedi.
+- Yüz rölyefi: boydan karede baş kırpığında bulunan yüz de kullanılır; fotoğrafta en çok 6, videoda 2 yüz.
+  `YuzRolyefi.digerleri` ve `YuzSonucu.digerleri` eklendi (isteğe bağlı), ana yüz yine kökte.
+- Özne kırpma derinliği, ham uç değerler yerine iki uçtan %2 kesilmiş aralıkla hizalanır (`mergeSubjectDetail`).
+- Video, ayırma kapalı: iki derinlik karesi arasındaki görüntüler de kendi geometrisini alır
+  (`PictureReader`, `pictureWorker.ts`). `?araDerinlik=0` kapatır.
+
 ## 2026-11-17 — Gövde fotoğrafları yandan levha olmaktan çıktı
 
 - Kök neden: fotoğraf germesinin kazancı `min(1,3, 1 / aralık)` idi ve aralık maskenin yumuşak

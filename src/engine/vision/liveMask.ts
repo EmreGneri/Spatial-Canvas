@@ -1,6 +1,6 @@
 import type { DepthEstimateOptions } from '../../depth.ts';
 import type { SegmentationResult } from '../reconstruction/segmentation.ts';
-import { maskeKaydir } from './liveDepth.ts';
+import { LIVE_SCENE_CUT_LUMA_THRESHOLD, maskeKaydir } from './liveDepth.ts';
 
 type RgbaFrame = { data: Uint8ClampedArray | Uint8Array; width: number; height: number };
 /** Tracking grid (long side). The live colour frames are ~384 px; 96 is enough for a shift. */
@@ -12,6 +12,9 @@ const TRACK_SEARCH = 0.125;
  * above which no shift explains the frame: the subject is no longer where the mask says.
  */
 export const MASK_TRACK_LOST = 0.6;
+
+export type MaskShift = { dx: number; dy: number; /** best error / template contrast */ error: number; lost: boolean;
+  /** Only when lost: the whole picture changed, so nothing carries over from the old one. */ cut?: boolean };
 
 function gridLuma(frame: RgbaFrame, gw: number, gh: number): Float32Array {
   const out = new Float32Array(gw * gh);
@@ -41,7 +44,7 @@ function gridLuma(frame: RgbaFrame, gw: number, gh: number): Float32Array {
  */
 export function estimateMaskShift(
   mask: { data: Float32Array; width: number; height: number }, from: RgbaFrame, to: RgbaFrame,
-): { dx: number; dy: number; /** best error / template contrast */ error: number; lost: boolean } | null {
+): MaskShift | null {
   if (from.width !== to.width || from.height !== to.height) return null;
   return prepareMaskShift(mask, from)?.(to) ?? null;
 }
@@ -78,7 +81,7 @@ export function prepareMaskShift(
   }
   const visible = new Int32Array(runs.length);
   const prefix = new Float64Array(gw * gh + 1);
-  return (to: RgbaFrame) => {
+  return (to: RgbaFrame): MaskShift | null => {
     if (from.width !== to.width || from.height !== to.height) return null;
     const b = gridLuma(to, gw, gh);
     for (let i = 0; i < b.length; i++) prefix[i + 1] = prefix[i] + b[i];
@@ -171,7 +174,10 @@ export function prepareMaskShift(
       }
       if (Number.isFinite(score)) return { dx: mx/gw, dy: my/gh, error: score/idx.length/contrast, lost: false };
     }
-    return { dx: best.dx / gw, dy: best.dy / gh, error, lost: !(error <= MASK_TRACK_LOST) };
+    if (error <= MASK_TRACK_LOST) return { dx: best.dx / gw, dy: best.dy / gh, error, lost: false };
+    let changed = 0;
+    for (let i = 0; i < b.length; i++) changed += Math.abs(a[i] - b[i]);
+    return { dx: best.dx / gw, dy: best.dy / gh, error, lost: true, cut: changed / b.length > LIVE_SCENE_CUT_LUMA_THRESHOLD };
   };
 }
 

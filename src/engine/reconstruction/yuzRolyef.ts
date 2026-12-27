@@ -13,6 +13,8 @@
 //  2. `yuzRolyefiUygula`: motorun dünya eşlemesiyle piksel → derinlik birimine çevirip
 //     derinliğe harmanlar (Engine.setDepth, kırpmadan sonra).
 
+import { resampleBilinear } from './silhouette.ts';
+
 export interface YuzNoktasi {
   x: number;
   y: number;
@@ -20,6 +22,8 @@ export interface YuzNoktasi {
 }
 
 export interface YuzRolyefi {
+  /** Video: the grid of the maps when it is not the depth grid (yuzRolyefiBoyutla). */
+  izgara?: { genislik: number; yukseklik: number };
   /** Yalnız otomatik ayarda ek kazanç fotoğrafın yüz derinliğine göre sınırlanır. */
   otomatikGuc?: number;
   /** Kafa sınırı ölçeklenirken fiziksel saç payı sabit kalır. */
@@ -43,6 +47,43 @@ export interface YuzRolyefi {
    * `ust`un `(ust − pay)·ölçek + pay` ölçeklemesini aynen geçerli tutar.
    */
   duzlem?: Float32Array;
+  /** Other faces of the same picture, each with its own anchor (yuzleriBirlestir). */
+  digerleri?: YuzRolyefi[];
+}
+
+/** Every face of the picture, the main one first. */
+export const yuzler = (r: YuzRolyefi): YuzRolyefi[] => [r, ...(r.digerleri ?? [])];
+
+/**
+ * Faces of one picture as one relief; the first is the main one. Where two touch, a point belongs to the face
+ * with the larger weight: the soft rim and the skull limit of one face must not reshape its neighbour.
+ */
+export function yuzleriBirlestir(rolyefler: readonly YuzRolyefi[]): YuzRolyefi | null {
+  if (rolyefler.length < 2) return rolyefler[0] ?? null;
+  const agirliklar = rolyefler.map((r) => Float32Array.from(r.agirlik));
+  rolyefler.forEach((r, k) => {
+    for (let i = 0; i < r.agirlik.length; i++) {
+      let baska = 0, sahibi = true;
+      for (let j = 0; j < agirliklar.length; j++) {
+        const a = agirliklar[j][i];
+        if (j === k || !(a > 0)) continue;
+        baska = Math.max(baska, a);
+        if (a > agirliklar[k][i] || (a === agirliklar[k][i] && j < k)) sahibi = false;
+      }
+      if (!baska) continue;
+      if (!sahibi) r.agirlik[i] *= 1 - baska;
+      if (r.ustAgirlik) r.ustAgirlik[i] *= 1 - baska;
+    }
+  });
+  return { ...rolyefler[0], digerleri: rolyefler.slice(1) };
+}
+
+/** Weight of all faces together: where the edge roll must not bend a face again. */
+export function yuzAgirligi(r: YuzRolyefi): Float32Array {
+  if (!r.digerleri?.length) return r.agirlik;
+  const out = Float32Array.from(r.agirlik);
+  for (const d of r.digerleri) for (let i = 0; i < out.length; i++) if (d.agirlik[i] > out[i]) out[i] = d.agirlik[i];
+  return out;
 }
 
 /** MediaPipe FACE_LANDMARKS_FACE_OVAL uçları (yuzReferansi.ts ile aynı liste). */
@@ -284,6 +325,23 @@ export function yuzRolyefHaritasi(
     }
   }
   return { rel, agirlik, ust, ustAgirlik, duzlem, otomatikGuc: otomatik ? guc : undefined, sacPayi: pad };
+}
+
+/** The maps on another grid. The size of a live depth frame changes with the crop around the subject. */
+export function yuzRolyefiBoyutla(r: YuzRolyefi, w: number, h: number): YuzRolyefi {
+  if (!r.izgara || (r.izgara.genislik === w && r.izgara.yukseklik === h)) return r;
+  const { genislik, yukseklik } = r.izgara, k = h / yukseklik;
+  const tasi = (a: Float32Array, olcek = 1) => {
+    const o = resampleBilinear(a, genislik, yukseklik, w, h);
+    if (olcek !== 1) for (let i = 0; i < o.length; i++) o[i] *= olcek;
+    return o;
+  };
+  return {
+    otomatikGuc: r.otomatikGuc, ...(r.sacPayi === undefined ? {} : { sacPayi: r.sacPayi * k }),
+    rel: tasi(r.rel, k), agirlik: tasi(r.agirlik), ...(r.duzlem ? { duzlem: tasi(r.duzlem, k) } : {}),
+    ...(r.ust && r.ustAgirlik ? { ust: tasi(r.ust, k), ustAgirlik: tasi(r.ustAgirlik) } : {}),
+    ...(r.digerleri ? { digerleri: r.digerleri.map((d) => yuzRolyefiBoyutla({ ...d, izgara: r.izgara }, w, h)) } : {}),
+  };
 }
 
 /**

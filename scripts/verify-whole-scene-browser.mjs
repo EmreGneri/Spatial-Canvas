@@ -19,7 +19,7 @@ try {
       await page.waitForFunction(()=>window.__photoMeasurements?.some(r=>r.status==='ready'),null,{timeout:180000});
     } else {
       await page.waitForFunction(()=>window.__engine?.pointsMaterial.uniforms.uImageTexture.value?.isVideoTexture &&
-        window.__engine.currentDepthTexture && window.__engine.videoElement?.currentTime>1,null,{timeout:120000});
+        window.__videoStats?.smallFrames && window.__engine.videoElement?.currentTime>1,null,{timeout:120000});
       await page.waitForTimeout(3500);
     }
     const {stats,frames}=await page.evaluate(()=>{

@@ -27,7 +27,7 @@ export function createRevealSurface(uniforms: Record<string, THREE.IUniform>) {
           * (1.0 - uSoftness + 0.3*uSoftness*uSoftness);
         float aspect = max(0.25, abs(portraitPosition(vec2(0.999, 0.5)).x));
         float density = 384.0 * uDprScale / max(1.0, projectionMatrix[1][1] * uViewportHeightPx);
-        vGain = area / aspect * (uVideoRayDistance > 0.0 ? 1.0 : density*density*uPhotoEnergy);
+        vGain = area / aspect * uPhotoEnergy * (uVideoRayDistance > 0.0 ? 1.0 : density*density);
         p.xy *= 1.0 - p.z / max(0.1, max(uPhotoRayDistance, uVideoRayDistance));
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p.xyz, 1.0);
         gl_Position.z = gl_Position.w;

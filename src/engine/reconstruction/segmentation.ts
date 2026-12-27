@@ -1,4 +1,5 @@
 import { currentPhotoMeasurement, type PhotoMeasurement } from '../photoMeasurement.ts';
+import { drawReduced } from '../drawReduced.ts';
 /**
  * GENEL NESNE/ARKA PLAN AYIRMA (CPU, OPSİYONEL MODÜL).
  *
@@ -311,7 +312,8 @@ function birefnetGirdisi(source: HTMLCanvasElement | HTMLImageElement): { data: 
   c.width = MODEL_INPUT_SIZE;
   c.height = MODEL_INPUT_SIZE;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
-  ctx.drawImage(toCanvas(source), 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
+  const src = toCanvas(source);
+  drawReduced(ctx, src, src.width, src.height, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
   const px = ctx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE).data;
   const n = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE;
   const mean = [0.485, 0.456, 0.406];
@@ -363,7 +365,7 @@ function letterboxCanvas(
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.fillStyle = `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
   ctx.fillRect(0, 0, size, size);
-  ctx.drawImage(src, x, y, w, h);
+  drawReduced(ctx, src, src.width, src.height, w, h, x, y);
   // Yansımalı dolgu: her band, görüntüyü ilgili kenarından aynalayarak doldurur.
   // Canvas'ın kendinden kendine çizimi güvenlidir (kaynak, blit'ten önce okunur);
   // dikey aynalar önce, yataylar sonra çizilir ki köşeler de sürekli kalsın.

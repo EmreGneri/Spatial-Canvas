@@ -1,4 +1,6 @@
+import { VideoMotion, depthProfile, matchDepthRange } from './videoMotion.ts';
 import type { createDepthFilter } from './depthFilter.ts';
+import { callbackTime, takePicture } from './videoPicture.ts';
 import {
   applyForegroundStretch,
   fillSoftMaskInterior,
@@ -19,6 +21,7 @@ import { localInference, localInferenceAvailableCanli, type RawTensor } from '..
 import { advanceByField, depthAdvanceEnabled, DEPTH_ADVANCE_MAX_STEPS, isDepthAdvanceUsable, isLiveDepthResultStale, isLiveInterpolationDue, liveInterpolationEnabled, stabilizeLiveDepthPair, LIVE_DEPTH_MAX_AGE_SECONDS } from './liveDepthFlow.ts';
 import type { LiveDepthFlowInput, LiveDepthFrame, LiveFlowField } from './liveDepthFlow.ts';
 import { LiveDepthFlowClient } from './liveDepthFlowClient.ts';
+import { LiveModelClient, type FrameCut, type LiveNet } from './liveModelClient.ts';
 import { videoStats } from './videoStats.ts';
 import {
   VDA_INPUT_HEIGHT, VDA_INPUT_WIDTH, vdaDus, vdaHazirla, vdaIsit, vdaIstendi, vdaKare,
@@ -438,7 +441,7 @@ export function kirpmaIzgarasi(
 const LIVE_RANGE_ALPHA = 0.15;
 /** Hazır (önceden hesaplanmış) video yolunun stretch yarı ömrü — videoPrecompute. */
 export const LIVE_STRETCH_HALF_LIFE_MS = 500;
-const LIVE_SCENE_CUT_LUMA_THRESHOLD = 0.25;
+export const LIVE_SCENE_CUT_LUMA_THRESHOLD = 0.25;
 let liveLo: number | null = null;
 let liveHi: number | null = null;
 let liveLastMediaTime: number | null = null;
@@ -470,9 +473,17 @@ let canliStretchAralik = yeniStretchAraligi();
 
 /** Kaynak değişiminde çağrılır — yeni klip eski karenin aralığını miras almasın. */
 let liveStateGeneration = 0;
+/** Generation of the current source: captures made before it are obsolete. */
+let sourceGeneration = 0;
 export const depthGeneration = () => liveStateGeneration;
 
 export function resetLiveDepthState() {
+  resetTemporalState();
+  sourceGeneration = liveStateGeneration;
+}
+
+/** Forget the filter history (scene cut). A frame already captured from this source stays valid. */
+function resetTemporalState() {
   liveStateGeneration++;
   liveLo = null;
   liveHi = null;
@@ -488,7 +499,7 @@ export function resetLiveDepthState() {
   // Havuzlar da bırakılır: yeni kaynağın kare boyutu farklıysa eskisi zaten
   // yeniden ayrılacaktı, aynı ise tutmanın da zararı yok — ama kaynak
   // kapandığında megabaytları asılı bırakmamak daha temiz.
-  lumHavuz = null;
+  lumaPairs = null;
   canliStabil.zamansal = zamansalDurumAc();
   canliStabil.pencere = null;
   // Every reason the 2D filters forget (new clip, seek, loop, cut, mask or
@@ -581,6 +592,8 @@ export const ZAMANSAL_HAREKET_ESIGI = 0.06;
 export const LIVE_LUMA_MOTION_THRESHOLD = 0.04;
 // Ignore two 8-bit luma levels, including histogram rounding and codec noise.
 const LUMA_NOISE_FLOOR = 2 / 255;
+/** Reliable (previous, current) luma pairs of the running call; reused between frames. */
+let lumaPairs: Float32Array | null = null;
 
 function reliableLumaPair(previous: number, current: number): boolean {
   // Saturation destroys the photometric correspondence (especially when a
@@ -620,12 +633,12 @@ export function zamansalYumusat(
   appearance?: TemporalAppearance,
 ): Float32Array {
   const onceki = durum.onceki;
-  const width = appearance?.width ?? depth.length;
-  const height = appearance?.height ?? 1;
+  const gridded = appearance && appearance.width * appearance.height === depth.length;
+  const width = gridded ? appearance.width : depth.length;
+  const height = gridded ? appearance.height : 1;
   const window = appearance?.sourceWindow;
   const frameKey = `${width}x${height}:${window ? [window.x, window.y, window.w, window.h].join(',') : 'full'}`;
-  const luminance = appearance?.luminance?.length === depth.length && width * height === depth.length
-    ? appearance.luminance : null;
+  const luminance = gridded && appearance.luminance?.length === depth.length ? appearance.luminance : null;
   const previousLuminance = durum.previousLuminance;
   const storeLuminance = () => {
     // The caller reuses capture buffers; history must own its storage.
@@ -648,17 +661,22 @@ export function zamansalYumusat(
   let exposureShift = 0;
   let exposureGain = 1;
   if (hasAppearance) {
+    // Every pass below reads the same reliable luma pairs in the same order: gather them once.
+    // Sums keep their order and arithmetic, so the result is bit-identical (verify-depth-cycle-parity).
+    const before = lumaPairs?.length === 2 * depth.length ? lumaPairs : (lumaPairs = new Float32Array(2 * depth.length));
+    const now = before.subarray(depth.length);
+    let samples = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * width + x, a = previousLuminance![i], b = luminance![i];
+      if (!reliableLumaPair(a, b)) continue;
+      before[samples] = a; now[samples++] = b;
+    }
     // A uniform lighting change is not evidence of local motion. Estimate its
     // signed offset robustly; moving foreground must not pull the whole frame.
     const histogram = durum.luminanceHistogram ??= new Uint32Array(511);
     histogram.fill(0);
-    let samples = 0;
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-      const i = y * width + x;
-      if (!reliableLumaPair(previousLuminance![i], luminance![i])) continue;
-      const delta = luminance![i] - previousLuminance![i];
-      histogram[Math.max(0, Math.min(510, Math.round(delta * 255) + 255))]++;
-      samples++;
+    for (let k = 0; k < samples; k++) {
+      histogram[Math.max(0, Math.min(510, Math.round((now[k] - before[k]) * 255) + 255))]++;
     }
     if (samples) {
       let cumulative = 0;
@@ -676,9 +694,9 @@ export function zamansalYumusat(
     let gain = 1, offset = exposureShift, trim = Infinity, stable = false;
     for (let pass = 0; pass < 3; pass++) {
       let n = 0, sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-        const i = y * width + x, a = previousLuminance![i], b = luminance![i];
-        if (!reliableLumaPair(a, b) || Math.abs(b - (gain * a + offset)) > trim) continue;
+      for (let k = 0; k < samples; k++) {
+        const a = before[k], b = now[k];
+        if (Math.abs(b - (gain * a + offset)) > trim) continue;
         n++; sumX += a; sumY += b; sumXX += a * a; sumXY += a * b;
       }
       const variance = n ? sumXX / n - (sumX / n) ** 2 : 0;
@@ -689,10 +707,8 @@ export function zamansalYumusat(
       stable = Number.isFinite(gain + offset) && gain > 0;
       if (!stable) break;
       histogram.fill(0);
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-        const i = y * width + x;
-        if (!reliableLumaPair(previousLuminance![i], luminance![i])) continue;
-        const residual = Math.abs(luminance![i] - (gain * previousLuminance![i] + offset));
+      for (let k = 0; k < samples; k++) {
+        const residual = Math.abs(now[k] - (gain * before[k] + offset));
         if (Number.isFinite(residual)) histogram[Math.min(510, Math.round(residual * 255))]++;
       }
       let cumulative = 0;
@@ -703,10 +719,8 @@ export function zamansalYumusat(
     }
     if (stable) {
       let consensus = 0;
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-        const i = y * width + x;
-        if (reliableLumaPair(previousLuminance![i], luminance![i])
-          && Math.abs(luminance![i] - (gain * previousLuminance![i] + offset)) <= LUMA_NOISE_FLOOR) consensus++;
+      for (let k = 0; k < samples; k++) {
+        if (Math.abs(now[k] - (gain * before[k] + offset)) <= LUMA_NOISE_FLOOR) consensus++;
       }
       if (samples > 0 && consensus >= samples * 0.8) { exposureGain = gain; exposureShift = offset; }
     }
@@ -714,24 +728,22 @@ export function zamansalYumusat(
   const threshold = appearance?.threshold ?? LIVE_LUMA_MOTION_THRESHOLD;
   const lumaThreshold = Number.isFinite(threshold) && threshold > 0 ? threshold : LIVE_LUMA_MOTION_THRESHOLD;
   const esik = hareketEsigi > 0 ? hareketEsigi : 1e-6;
-  for (let i = 0; i < depth.length; i++) {
-    const p = onceki[i];
-    const fark = Math.abs(depth[i] - p);
-    let motion = fark / esik;
-    if (hasAppearance) {
-      const x = i % width, y = (i - x) / width;
-      if (x >= x0 && x < x1 && y >= y0 && y < y1) {
-        const delta = luminance![i] - exposureGain * previousLuminance![i];
-        if (reliableLumaPair(previousLuminance![i], luminance![i])) {
-          const localChange = Math.max(0, Math.abs(delta - exposureShift) - LUMA_NOISE_FLOOR);
+  for (let y = 0, i = 0; y < height; y++) {
+    const observed = hasAppearance && y >= y0 && y < y1;
+    for (let x = 0; x < width; x++, i++) {
+      const p = onceki[i], d = depth[i];
+      let motion = Math.abs(d - p) / esik;
+      // Depth alone already says "moved": the luma test could only raise it further.
+      if (motion < 1 && observed && x >= x0 && x < x1) {
+        const a = previousLuminance![i], b = luminance![i];
+        if (reliableLumaPair(a, b)) {
+          const localChange = Math.max(0, Math.abs(b - exposureGain * a - exposureShift) - LUMA_NOISE_FLOOR);
           motion = Math.max(motion, localChange / lumaThreshold);
         }
       }
+      const a = motion >= 1 ? 1 : taban + (1 - taban) * motion;
+      depth[i] = onceki[i] = p + a * (d - p);
     }
-    const a = motion >= 1 ? 1 : taban + (1 - taban) * motion;
-    const yeni = p + a * (depth[i] - p);
-    depth[i] = yeni;
-    onceki[i] = yeni;
   }
   storeLuminance();
   return depth;
@@ -1187,11 +1199,11 @@ export function depthResultFromTensor(
   // A cut has no valid correspondence with the prior frame. Reset the range
   // before normalizing, otherwise the first frame of the new scene inherits
   // the previous scene's depth scale for several seconds.
-  if (isSceneCut(canliZamansal.previousLuminance, lum)) resetLiveDepthState();
+  if (isSceneCut(canliZamansal.previousLuminance, lum)) resetTemporalState();
   const validTime = Number.isFinite(mediaTime) ? mediaTime! : null;
   const elapsedMs = validTime !== null && liveLastMediaTime !== null
     ? (validTime - liveLastMediaTime) * 1000 : null;
-  if (elapsedMs !== null && (elapsedMs < -1 || elapsedMs > 1500)) resetLiveDepthState();
+  if (elapsedMs !== null && (elapsedMs < -1 || elapsedMs > 1500)) resetTemporalState();
   // Aralık α'ları KARE başına sabit (referans yol: 0.15 / STRETCH_RANGE_ALPHA).
   // Zaman tabanlı yarı ömür referans yoldaki görünümden ayrışıyordu.
   const kararli = kararliNormalize(data);
@@ -1212,8 +1224,13 @@ export function depthResultFromTensor(
 /** Sürücünün ihtiyaç duyduğu her şey — çıkarım ENJEKTE edilir (model olmadan
  *  test edilebilsin diye: scripts/verify-live-depth.mjs). */
 export interface LiveDepthDriverOptions {
-  /** Bir tur: kare yakala + çıkarım. `null` → kaynak hazır değil, tur atlanır. */
-  infer: () => Promise<DepthResult | null>;
+  /**
+   * Bir tur: kare yakala + çıkarım. `null` → kaynak hazır değil, tur atlanır.
+   * A returned function is the frame's second stage (CPU filters): the next `infer` starts while it
+   * runs, so the GPU does not idle behind the filters. Frames finish in order, one at a time, and
+   * none queues behind more than the frame before it.
+   */
+  infer: () => Promise<DepthResult | (() => Promise<DepthResult | null>) | null>;
   /** Başarılı turun sonucu (üretimde `Engine.setDepth`). */
   onDepth: (d: DepthResult) => void;
   /** Hata bildirimi; `ardisik` = üst üste kaçıncı hata. */
@@ -1253,43 +1270,47 @@ export function startLiveDepthDriver(opts: LiveDepthDriverOptions): () => void {
   let aktif = true;
   let ardisikHata = 0;
 
+  /** Reports one failure; false once the loop must give up. */
+  const hataBildir = (err: unknown): boolean => {
+    ardisikHata++;
+    opts.onError?.(err, ardisikHata);
+    if (ardisikHata >= maxErrors) aktif = false;
+    return aktif;
+  };
+  const teslim = async (sonuc: DepthResult | (() => Promise<DepthResult | null>)): Promise<void> => {
+    try {
+      const biten = typeof sonuc === 'function' ? await sonuc() : sonuc;
+      // Durdurma kontrolü çıkarımdan SONRA tekrar: uçuşta durdurulduysa sonuç
+      // yazılmaz (yukarıdaki gerekçe).
+      if (!aktif || !biten) return;
+      opts.onDepth(biten);
+      ardisikHata = 0;
+    } catch (err) {
+      if (aktif && hataBildir(err)) await gecikme(bosBeklemeMs);
+    }
+  };
+
   void (async () => {
+    let onceki: Promise<void> | null = null;
     while (aktif) {
-      let sonuc: DepthResult | null = null;
+      let sonuc: Awaited<ReturnType<typeof opts.infer>> = null;
       try {
         sonuc = await opts.infer();
       } catch (err) {
-        if (!aktif) break;
-        ardisikHata++;
-        opts.onError?.(err, ardisikHata);
-        if (ardisikHata >= maxErrors) {
-          aktif = false;
-          break;
-        }
+        if (!aktif || !hataBildir(err)) break;
         await gecikme(bosBeklemeMs);
         continue;
       }
-      // Durdurma kontrolü çıkarımdan SONRA tekrar: uçuşta durdurulduysa sonuç
-      // yazılmaz (yukarıdaki gerekçe).
       if (!aktif) break;
       if (!sonuc) {
         await gecikme(bosBeklemeMs);
         continue;
       }
-      try {
-        opts.onDepth(sonuc);
-        ardisikHata = 0;
-      } catch (err) {
-        if (!aktif) break;
-        ardisikHata++;
-        opts.onError?.(err, ardisikHata);
-        if (ardisikHata >= maxErrors) {
-          aktif = false;
-          break;
-        }
-        await gecikme(bosBeklemeMs);
-        continue;
-      }
+      await onceki;
+      if (!aktif) break;
+      onceki = teslim(sonuc);
+      if (typeof sonuc !== 'function') await onceki;
+      if (!aktif) break;
       await gecikme(0);
     }
   })();
@@ -1316,16 +1337,35 @@ export async function liveDepthKullanilabilir(): Promise<boolean> {
   return await localInferenceAvailableCanli() || webgpuKullanilabilir();
 }
 
+let tinyState: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
+function disableTiny(error: unknown) {
+  tinyState = 'failed';
+  videoStats.tinyErrors++;
+  console.warn('Tiny video unavailable, continuing with V2 Small', error);
+}
+/** Loads Tiny on the first moving frame; V2 Small goes on until it is there. */
+function tinyReady(model: LiveModel): boolean {
+  if (tinyState === 'idle') {
+    tinyState = 'loading';
+    model.loadTiny().then(() => { tinyState = 'ready'; }, disableTiny);
+  }
+  return tinyState === 'ready';
+}
+
+interface AdaptiveVideo {
+  motion: VideoMotion;
+  anchor?: Float32Array;
+}
+
 interface LiveModel {
-  /** RawImage → normalize edilmiş tensör. */
-  proc: (i: unknown) => Promise<{ pixel_values: unknown }>;
-  /** Model çalıştırması (WebGPU). */
-  net: (i: Record<string, unknown>) => Promise<{ predicted_depth: { data: unknown; dims: number[] } }>;
-  fromPixels: (frame: ImageData) => unknown;
-  /** Processor'ın hedef kenarını değiştirir (girdi boyu çalışma anında değişebilir). */
-  setGirdi: (n: number) => void;
-  /** Şu anki hedef kenar — gereksiz yazımı atlamak için. */
-  girdi: number;
+  browser: boolean;
+  /** V2 Small FP16. */
+  small: LiveNet;
+  /** V2 Tiny INT4; call `loadTiny` first. */
+  tiny: LiveNet;
+  loadTiny: () => Promise<unknown>;
+  /** Reads parts of a decoded picture off the page; it takes the frame. Null: read it here. */
+  grab: () => ((frame: VideoFrame, cuts: FrameCut[]) => Promise<ImageData[]>) | null;
 }
 
 /**
@@ -1339,11 +1379,11 @@ interface LiveModel {
  * DÜŞER (tek seferlik hata oturumu kalıcı bozmaz) — depth.ts'teki düzeltilmiş
  * desenin aynısı.
  */
-const yukleLiveModel = onceRetry<LiveModel>(async () => {
+export const yukleSayfaModeli = onceRetry<LiveModel>(async () => {
   const tf = await loadTransformers();
   const proc = (await tf.AutoImageProcessor.from_pretrained(
     'onnx-community/depth-anything-v2-small',
-  )) as unknown as { size?: unknown } & LiveModel['proc'];
+  )) as unknown as { size?: unknown } & ((i: unknown) => Promise<{ pixel_values: RawTensor }>);
   // Kurulum da GPU sırasından geçer: başka bir modelin çıkarımı uçuştayken
   // oturum açmak WebGPU bağlamını bozuyor (bkz. gpuSirasinaGir).
   const loadBrowserNet = onceRetry(async () => (await gpuSirasinaGir(() =>
@@ -1351,48 +1391,63 @@ const yukleLiveModel = onceRetry<LiveModel>(async () => {
       device: 'webgpu',
       dtype: 'fp16',
     }),
-  )) as unknown as LiveModel['net']);
-  const useSidecar = await localInferenceAvailableCanli();
+  )) as unknown as (i: { pixel_values: RawTensor }) => Promise<{ predicted_depth: RawTensor }>);
+  // A worker has no sidecar settings; the page only starts one when it does not use the sidecar.
+  const useSidecar = typeof document !== 'undefined' && await localInferenceAvailableCanli();
   const browserNet = useSidecar ? null : await loadBrowserNet();
-  const net: LiveModel['net'] = useSidecar ? async (inputs) => ({
-    predicted_depth: await localInference!.infer('small', inputs.pixel_values as RawTensor, async () => {
-      const fallback = await loadBrowserNet();
-      return (await gpuSirasinaGir(() => fallback(inputs))).predicted_depth as RawTensor;
-    }),
-  }) : inputs => gpuSirasinaGir(() => browserNet!(inputs));
-  const model: LiveModel = {
-    proc: proc as LiveModel['proc'],
-    net,
-    fromPixels: frame => new tf.RawImage(frame.data, frame.width, frame.height, 4),
+  const small = useSidecar
+    ? (pixels: RawTensor) => localInference!.infer('small', pixels, async () => {
+        const fallback = await loadBrowserNet();
+        return (await gpuSirasinaGir(() => fallback({ pixel_values: pixels }))).predicted_depth;
+      })
+    : async (pixels: RawTensor) => (await gpuSirasinaGir(() => browserNet!({ pixel_values: pixels }))).predicted_depth;
+  const loadTiny = onceRetry(async () => (await import('./tinyVideoDepth.ts')).loadTinyVideoDepth());
+  let edge = 0;
+  const run = (net: (pixels: RawTensor) => Promise<{ data: unknown; dims: readonly number[] }>): LiveNet => async (frame, girdi) => {
     // Hedef kenar: DPTImageProcessor en-boyu koruyup 14'ün katına yuvarlar
     // (`ensure_multiple_of: 14` — ViT patch boyu), yani çıktı kare DEĞİLDİR.
-    setGirdi(n: number) {
-      proc.size = { height: n, width: n };
-      model.girdi = n;
-    },
-    girdi: 0,
+    if (edge !== girdi) { proc.size = { height: girdi, width: girdi }; edge = girdi; }
+    const { pixel_values } = await proc(new tf.RawImage(frame.data, frame.width, frame.height, 4));
+    const started = performance.now();
+    const { data, dims } = await net(pixel_values);
+    return { data: data as Float32Array, dims, netMs: performance.now() - started };
   };
-  model.setGirdi(LIVE_INPUT_SIZE);
-  return model;
+  return { browser: !useSidecar, small: run(small), tiny: run(async pixels => (await loadTiny())(pixels)), loadTiny, grab: () => null };
 });
 
-/** Kare yakalama tuvali — kare başına yeni canvas/context açmak GC üretir. */
-let grabCanvas: HTMLCanvasElement | null = null;
+/** The live networks: in their worker when it starts, else on the page as before. */
+const yukleLiveModel = onceRetry<LiveModel>(async () => {
+  if (typeof Worker !== 'function' || await localInferenceAvailableCanli()
+    || new URLSearchParams(location.search).get('modelIsci') === '0') return yukleSayfaModeli();
+  let client: LiveModelClient;
+  try {
+    client = new LiveModelClient();
+    await client.load('small');
+  } catch (error) {
+    console.warn('Live model worker unavailable, running on the page', error);
+    return yukleSayfaModeli();
+  }
+  const net = (name: 'small' | 'tiny'): LiveNet => async (frame, girdi) =>
+    client.broken ? (await yukleSayfaModeli())[name](frame, girdi) : client.run(name, frame, girdi);
+  return { browser: true, small: net('small'), tiny: net('tiny'), loadTiny: () => client.load('tiny'),
+    grab: () => client.broken || client.cannotRead ? null : (frame, cuts) => client.grab(frame, cuts) };
+});
+
+/** Kare yakalama tuvalleri — kare başına yeni canvas/context açmak GC üretir. */
+const grabContexts: CanvasRenderingContext2D[] = [];
 let vdaCtx: CanvasRenderingContext2D | null = null;
-let grabCtx: CanvasRenderingContext2D | null = null;
-let colorFrameCanvas: HTMLCanvasElement | null = null;
-let colorFrameCtx: CanvasRenderingContext2D | null = null;
-/**
- * Luminance tamponu HAVUZLANIR: 384×491'lik yakalamada 188k float (~0.75 MB),
- * saniyede ~7 kare — havuzsuz hâli sürekli çöp üretir. `depth.ts`'in luminance
- * yolundaki `scratchData` deseninin aynısı.
- */
+function readHere(source: CanvasImageSource, cut: FrameCut, i: number): ImageData {
+  // GPU tuvali: 4K kaynak küçültülürken ana belleğe kopyalanmaz (bkz. interpolate).
+  const ctx = grabContexts[i] ??= document.createElement('canvas').getContext('2d', { willReadFrequently: false })!;
+  if (ctx.canvas.width !== cut.width || ctx.canvas.height !== cut.height) {
+    ctx.canvas.width = cut.width;
+    ctx.canvas.height = cut.height;
+  }
+  ctx.drawImage(source, cut.x, cut.y, cut.w, cut.h, 0, 0, cut.width, cut.height);
+  return ctx.getImageData(0, 0, cut.width, cut.height);
+}
 /** Son kabul edilen kırpma kutusu — histerezis buna bakar. */
 let sonKirpmaKutusu: KirpmaKutusu | null = null;
-let lumHavuz: Float32Array | null = null;
-const havuz = (buf: Float32Array | null, n: number) =>
-  buf && buf.length === n ? buf : new Float32Array(n);
-
 /**
  * Tek karelik canlı derinlik.
  *
@@ -1400,11 +1455,14 @@ const havuz = (buf: Float32Array | null, n: number) =>
  * tek geçişli özne kırpma ve maskeye bağlı son işleme uygulanır.
  */
 export interface LiveDepthOptions {
+  adaptive?: AdaptiveVideo;
   /** Read the result for this capture only, without waiting on segmentation. */
   maskForFrame?: (frame: ImageData) => LiveDepthOptions['subjectMask'];
   filter?: ReturnType<typeof createDepthFilter>['run'];
   /** Buffered uploads use the lower-latency V2 path while their offline cache is behind. */
   forceV2?: boolean;
+  /** Uploaded video: grab one VideoFrame and report its own media time (lookahead.ts). */
+  exactPicture?: boolean;
   /** Discard obsolete work before it can mutate temporal normalization. */
   isCurrent?: () => boolean;
   /** Model girdi kenarı (varsayılan `LIVE_INPUT_SIZE`). */
@@ -1425,6 +1483,8 @@ export interface LiveDepthResult extends DepthResult {
   /** End-to-end frame processing time, excluding initial model loading. */
   inferenceMs: number;
   mediaTime: number;
+  /** Captured from the copy that plays ahead: its picture is not on screen yet (lookahead.ts). */
+  ahead?: true;
   /** RGB from the same decoded frame as depth; never read the advancing video later. */
   colorFrame?: ImageData;
   /** Fraction of pixels whose inter-frame optical flow was trusted. */
@@ -1436,7 +1496,7 @@ export interface LiveDepthResult extends DepthResult {
   interpolated?: boolean;
   modelMediaTime?: number;
   /** Which network produced this frame (`?videoDerinlik=vda` may fall back to v2). */
-  depthModel: 'vda' | 'v2';
+  depthModel: 'vda' | 'v2' | 'tiny';
   /** Raw network disparity before the live filters (benchmarks read it). */
   modelOutput: DepthResult;
   /** Capture luminance on the depth grid and the crop window (frame stabilizer input). */
@@ -1524,9 +1584,18 @@ export async function estimateDepthLive(
   source: HTMLVideoElement | HTMLCanvasElement,
   opts: LiveDepthOptions = {},
 ): Promise<LiveDepthResult> {
+  return (await inferDepthLive(source, opts))();
+}
+
+/** Capture and network of one frame; the returned function runs its CPU filters. */
+async function inferDepthLive(
+  source: HTMLVideoElement | HTMLCanvasElement,
+  opts: LiveDepthOptions,
+): Promise<() => Promise<LiveDepthResult>> {
   const girdi = opts.girdi ?? LIVE_INPUT_SIZE;
   const generation = liveStateGeneration;
-  const current = () => generation === liveStateGeneration && (opts.isCurrent?.() ?? true);
+  // A cut found by the previous frame's filter clears the history, not this capture.
+  const current = () => generation >= sourceGeneration && (opts.isCurrent?.() ?? true);
   const vw = source instanceof HTMLVideoElement ? source.videoWidth : source.width;
   const vh = source instanceof HTMLVideoElement ? source.videoHeight : source.height;
   // VDA is video-only (temporal context) and full-frame; canvases keep V2.
@@ -1542,7 +1611,9 @@ export async function estimateDepthLive(
   let model = vda ? null : await yukleLiveModel();
   if (!current()) throw new Error('Obsolete live frame');
   const started = performance.now();
-  const mediaTime = source instanceof HTMLVideoElement ? source.currentTime : 0;
+  // One decoded picture for every grab below, with its own time: the element moves on by itself.
+  const picture = opts.exactPicture && source instanceof HTMLVideoElement ? takePicture(source) : null;
+  const mediaTime = picture ? picture.timestamp / 1e6 : source instanceof HTMLVideoElement ? source.currentTime : 0;
 
   // ÖZNE KIRPMA — modelin özneyi yakından görmesi için (bkz. canliKirpmaKutusu).
   // Maske yoksa kutu da yoktur: kırpacak bilgi yok, tam kare çizilir.
@@ -1557,41 +1628,18 @@ export async function estimateDepthLive(
   // Yakalama tuvali KUTUNUN en-boyunu alır; işlemci `keep_aspect_ratio` ile
   // çalıştığı için kare olmayan girdi ezilmeden işlenir.
   const { w, h } = liveGrabSize(kw, kh);
-  if (!grabCanvas) {
-    grabCanvas = document.createElement('canvas');
-    // GPU tuvali: 4K kaynak küçültülürken ana belleğe kopyalanmaz (bkz. interpolate).
-    grabCtx = grabCanvas.getContext('2d', { willReadFrequently: false });
+  // A full-frame capture is identical for the network, face/mask workers and luminance. With a
+  // subject crop the whole picture is read as well, from the same decoded frame.
+  const cuts: FrameCut[] = [{ x: kx, y: ky, w: kw, h: kh, width: w, height: h }];
+  if (kutu && source instanceof HTMLVideoElement) {
+    const size = liveGrabSize(vw, vh);
+    cuts.push({ x: 0, y: 0, w: vw, h: vh, width: size.w, height: size.h });
   }
-  const canvas = grabCanvas;
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  grabCtx!.drawImage(source, kx, ky, kw, kh, 0, 0, w, h);
-  // A full-frame capture is identical for the network, face/mask workers
-  // and luminance. Keep a separate native-resolution crop when requested.
-  const pixels = grabCtx!.getImageData(0, 0, w, h);
-  let colorFrame: ImageData | undefined;
-  if (source instanceof HTMLVideoElement && !kutu) {
-    colorFrame = pixels;
-    opts.onColorFrame?.(colorFrame, mediaTime);
-  } else if (source instanceof HTMLVideoElement) {
-    if (!colorFrameCanvas) {
-      colorFrameCanvas = document.createElement('canvas');
-      colorFrameCtx = colorFrameCanvas.getContext('2d', { willReadFrequently: false });
-    }
-    if (colorFrameCtx) {
-      const size = liveGrabSize(vw, vh);
-      if (colorFrameCanvas.width !== size.w || colorFrameCanvas.height !== size.h) {
-        colorFrameCanvas.width = size.w;
-        colorFrameCanvas.height = size.h;
-      }
-      // Both draws happen in this one synchronous task, before model inference.
-      colorFrameCtx.drawImage(source, 0, 0, size.w, size.h);
-      colorFrame = colorFrameCtx.getImageData(0, 0, size.w, size.h);
-      opts.onColorFrame?.(colorFrame, mediaTime);
-    }
-  }
+  const grab = picture && model?.grab();
+  const grabbed = grab ? await grab(picture, cuts) : cuts.map((cut, i) => readHere(picture ?? source, cut, i));
+  if (!current()) throw new Error('Obsolete live frame');
+  const pixels = grabbed[0], colorFrame = source instanceof HTMLVideoElement ? grabbed.at(-1) : undefined;
+  if (colorFrame) opts.onColorFrame?.(colorFrame, mediaTime);
   // Same synchronous task as the grabs above: VDA sees the same decoded frame.
   let vdaFrame: ImageData | null = null;
   if (vda) {
@@ -1601,16 +1649,17 @@ export async function estimateDepthLive(
       c.height = VDA_INPUT_HEIGHT;
       vdaCtx = c.getContext('2d', { willReadFrequently: false });
     }
-    vdaCtx!.drawImage(source, 0, 0, vw, vh, 0, 0, VDA_INPUT_WIDTH, VDA_INPUT_HEIGHT);
+    vdaCtx!.drawImage(picture ?? source, 0, 0, vw, vh, 0, 0, VDA_INPUT_WIDTH, VDA_INPUT_HEIGHT);
     vdaFrame = vdaCtx!.getImageData(0, 0, VDA_INPUT_WIDTH, VDA_INPUT_HEIGHT);
   }
+  if (!grab) picture?.close();
 
   // Mikro rölyef luminance'ı — kare zaten çizili, yalnız okuma + dönüşüm.
   let kareLum: Float32Array | null = null;
   if (opts.detay !== false) {
     const px = pixels.data;
     // Rec.601 — videoPipe/seekCapture ile aynı katsayılar.
-    kareLum = lumHavuz = havuz(lumHavuz, w * h);
+    kareLum = new Float32Array(w * h); // not pooled: the previous frame may still be filtering its own
     for (let i = 0, k = 0; i < px.length; i += 4, k++) {
       kareLum[k] = (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 255;
     }
@@ -1625,24 +1674,41 @@ export async function estimateDepthLive(
       vdaDus(err); // this frame continues on V2 from the canvas grabbed above
     }
   }
+  let usedTiny = false;
   if (!predicted) {
     model ??= await yukleLiveModel();
-    if (model.girdi !== girdi) model.setGirdi(girdi);
-    const image = model.fromPixels(pixels);
-    const inputs = await model.proc(image);
     // TEK KUYRUK: maske (RMBG) aynı anda koşarsa ORT'nin WebGPU tamponu
     // geçersizleşiyor ve çıkarım patlıyor (gpuSirasinaGir docstring'i —
     // gerçek klipte ölçüldü, canlı kol teslim olup vekile dönüyordu).
     // The model adapter owns browser serialization; a sidecar request must not
     // hold the browser GPU queue while a separate mask request is in flight.
-    const out = await model.net({ pixel_values: inputs.pixel_values });
-    predicted = { data: out.predicted_depth.data as Float32Array, dims: out.predicted_depth.dims };
+    const adaptive = model.browser && !opts.forceV2 && colorFrame &&
+      source instanceof HTMLVideoElement && !source.paused && !source.seeking ? opts.adaptive : undefined;
+    const moving = adaptive?.motion.update(colorFrame!, mediaTime);
+    if (moving && adaptive?.anchor && tinyReady(model)) {
+      try {
+        const result = await model.tiny(pixels, girdi);
+        if (!current()) throw new Error('Obsolete Tiny frame');
+        if (matchDepthRange(result.data, adaptive.anchor)) {
+          predicted = result;
+          usedTiny = true;
+        }
+      } catch (err) {
+        if (!current()) throw err;
+        disableTiny(err);
+      }
+    }
+    if (!predicted) {
+      predicted = await model.small(pixels, girdi);
+      if (adaptive && current()) adaptive.anchor = depthProfile(predicted.data);
+    }
   }
   if (!current()) throw new Error('Obsolete live frame');
-  const depthModel = vdaFrame && !model ? 'vda' : 'v2';
+  const depthModel = vdaFrame && !model ? 'vda' : usedTiny ? 'tiny' : 'v2';
   const dims = predicted.dims;
   const dh = dims[dims.length - 2];
   const dw = dims[dims.length - 1];
+  const modelOutput = { data: predicted.data, width: dw, height: dh };
   // Luminance önce derinlik ızgarasına örneklenir — geri gömme İKİSİNİ de aynı
   // kırpım ızgarasından alsın diye (aksi halde farklı tam-kare boyutları çıkar).
   const kirpimLum =
@@ -1657,31 +1723,34 @@ export async function estimateDepthLive(
   const gh = gomulu.height;
   const lum = kutu && kirpimLum ? kirpmaIzgarasi(kirpimLum, dw, dh, kutu, kirpmaIzgaraTavani()).data : kirpimLum;
 
-  // Maske RMBG çözünürlüğünde gelir (ör. 791×1024); son-işleme onu derinlikle
-  // BİREBİR aynı ızgarada ister — aksi halde stretch/sınırlama yanlış piksellere
-  // uygulanır ve siluet kenarı kayar. Kırpma sonrası hedef, geri gömülen TAM
-  // KARE ızgarasıdır; maske zaten tam kare olduğu için kırpılmaz, ölçeklenir.
-  // The crop needs a previous estimate, but the filter runs after inference.
-  // Prefer the matching result that arrived while the GPU was busy.
-  const aligned = (colorFrame && opts.maskForFrame?.(colorFrame)) ?? sm;
-  const maske = aligned
-    ? aligned.width === gw && aligned.height === gh
-      ? aligned.data
-      : resampleBilinear(aligned.data, aligned.width, aligned.height, gw, gh)
-    : null;
-  const args: Parameters<typeof depthResultFromTensor> = [[gh, gw], gomulu.data, maske, lum, kutu, mediaTime];
-  const filtered = opts.filter ? await opts.filter({ generation, args }) : null;
-  if (!current()) throw new Error('Obsolete live frame');
-  if (filtered?.reset) resetLiveDepthState();
-  return {
-    ...(filtered?.result ?? depthResultFromTensor(...args)),
-    inferenceMs: performance.now() - started,
-    mediaTime,
-    colorFrame,
-    depthModel,
-    modelOutput: { data: predicted.data, width: dw, height: dh },
-    luminance: lum,
-    sourceWindow: kutu,
+  return async () => {
+    if (!current()) throw new Error('Obsolete live frame');
+    // Maske RMBG çözünürlüğünde gelir (ör. 791×1024); son-işleme onu derinlikle
+    // BİREBİR aynı ızgarada ister — aksi halde stretch/sınırlama yanlış piksellere
+    // uygulanır ve siluet kenarı kayar. Kırpma sonrası hedef, geri gömülen TAM
+    // KARE ızgarasıdır; maske zaten tam kare olduğu için kırpılmaz, ölçeklenir.
+    // The crop needs a previous estimate, but the filter runs after inference.
+    // Prefer the matching result that arrived while the GPU was busy.
+    const aligned = (colorFrame && opts.maskForFrame?.(colorFrame)) ?? sm;
+    const maske = aligned
+      ? aligned.width === gw && aligned.height === gh
+        ? aligned.data
+        : resampleBilinear(aligned.data, aligned.width, aligned.height, gw, gh)
+      : null;
+    const args: Parameters<typeof depthResultFromTensor> = [[gh, gw], gomulu.data, maske, lum, kutu, mediaTime];
+    const filtered = opts.filter ? await opts.filter({ generation: liveStateGeneration, args }) : null;
+    if (!current()) throw new Error('Obsolete live frame');
+    if (filtered?.reset) resetTemporalState();
+    return {
+      ...(filtered?.result ?? depthResultFromTensor(...args)),
+      inferenceMs: performance.now() - started,
+      mediaTime,
+      colorFrame,
+      depthModel,
+      modelOutput,
+      luminance: lum,
+      sourceWindow: kutu,
+    };
   };
 }
 
@@ -1701,6 +1770,7 @@ export function startLiveDepth(
   opts: {
     girdi?: number;
     girdiAl?: () => number;
+    adaptiveVideo?: boolean;
     filter?: LiveDepthOptions['filter'];
     maskForFrame?: LiveDepthOptions['maskForFrame'];
     /**
@@ -1716,6 +1786,13 @@ export function startLiveDepth(
     forceV2?: () => boolean;
     onError?: (err: unknown, ardisik: number) => void;
     onVazgec?: () => void;
+    /** Start the next frame's inference while this one runs its CPU filters. */
+    overlap?: boolean;
+    /**
+     * Uploaded video: a copy that plays ahead of `video` (lookahead.ts), `video` itself, or null to
+     * wait a moment. Results of the copy carry `ahead` and belong to a picture not shown yet.
+     */
+    capture?: () => HTMLVideoElement | null;
     onDiscontinuity?: (reason: 'seek' | 'loop' | 'scene-cut') => void;
     onStaleDrop?: (ageMs: number) => void;
     /** The model's RGB frame as soon as it is grabbed (before inference); same object as the result's colorFrame. */
@@ -1725,6 +1802,13 @@ export function startLiveDepth(
   const maxErrors = 3;
   resetLiveDepthState();
   const stabilAcik = kareStabilAcik();
+  const adaptive: AdaptiveVideo | undefined = opts.adaptiveVideo ? {motion:new VideoMotion()} : undefined;
+  const resetAdaptive = () => {
+    if (adaptive) {
+      adaptive.motion.reset();
+      adaptive.anchor = undefined;
+    }
+  };
   activeLiveDrivers++;
   let active = true;
   let qualityState = createLiveQualityState();
@@ -1832,7 +1916,12 @@ export function startLiveDepth(
       width: model.width, height: model.height, mediaTime, modelMediaTime: model.mediaTime,
       mask: opts.flowMaskAl?.() ?? undefined });
   };
+  /** Media time of the last capture from the copy that plays ahead; null while capturing `video`. */
+  let capturedAhead: number | null = null;
   const invalidate = (reason: 'seek' | 'loop' | 'scene-cut') => {
+    // Pictures after the restart are already being computed from the copy.
+    if (reason === 'loop' && capturedAhead !== null) return;
+    capturedAhead = null;
     revision++;
     processedTime = Number.NaN;
     previousAccepted = null;
@@ -1843,6 +1932,7 @@ export function startLiveDepth(
     lastInterpolatedTime = -Infinity;
     lastInterpolationSubmit = -Infinity;
     resetLiveDepthState();
+    resetAdaptive();
     opts.onDiscontinuity?.(reason);
   };
   /**
@@ -1875,14 +1965,15 @@ export function startLiveDepth(
   const hasFrameCallback = typeof video.requestVideoFrameCallback === 'function';
   const presented: VideoFrameRequestCallback = (_now, metadata) => {
     if (!active) return;
-    if (metadata.mediaTime < frameTime - 0.001) {
+    const mediaTime = callbackTime(video, metadata);
+    if (mediaTime < frameTime - 0.001) {
       invalidate('loop');
       wrapHandled = true;
-    } else if (metadata.mediaTime > 0.5) {
+    } else if (mediaTime > 0.5) {
       // Ileri ilerledik: bundan sonraki `seeking` YENI bir olaydir, yutulmaz.
       wrapHandled = false;
     }
-    frameTime = metadata.mediaTime;
+    frameTime = mediaTime;
     interpolate(frameTime);
     frameCallback = video.requestVideoFrameCallback(presented);
   };
@@ -1933,6 +2024,12 @@ export function startLiveDepth(
         }
         frameTime = video.currentTime;
       }
+      const source = opts.capture ? opts.capture() : video;
+      if (!source) return null;
+      const time = source === video ? frameTime : source.currentTime;
+      // The copy wraps before the visible video does.
+      if (source !== video && capturedAhead !== null && time < capturedAhead - 0.001) resetAdaptive();
+      capturedAhead = source === video ? null : time;
       const size = inputSize();
       const mask = opts.maskeAl?.() ?? null;
       // A refreshed mask (one mask replacing another) keeps the in-flight frame: dropping it
@@ -1951,6 +2048,7 @@ export function startLiveDepth(
         revision++;
       }
       if (size !== processedSize) {
+        resetAdaptive();
         resetLiveDepthState();
         previousAccepted = null;
         flowClient?.reset();
@@ -1961,8 +2059,9 @@ export function startLiveDepth(
         // failure; the revision gate suppresses it at the model boundary.
         revision++;
       }
-      if (frameTime === processedTime) return null;
-      processedTime = frameTime;
+      if (time === processedTime && !(video.paused && previousAccepted?.depthModel === 'tiny')) return null;
+      if (video.paused) resetAdaptive();
+      processedTime = time;
       const capturedRevision = revision;
       // Settings can change while the awaited GPU request is running; the
       // loop cannot increment revision until that request has returned. Check
@@ -1973,9 +2072,17 @@ export function startLiveDepth(
         && size === inputSize()
         && !mask === !(opts.maskeAl?.() ?? null);
       videoStats.liveInfers++;
+      const obsolete = (error: unknown) => {
+        if (!isCurrent()) return null;
+        // A failed frame may be retried even when playback is paused.
+        processedTime = Number.NaN;
+        throw error;
+      };
       try {
-        return await estimateDepthLive(video, {
+        const compute = await inferDepthLive(source, {
+          adaptive,
           forceV2: opts.forceV2?.(),
+          exactPicture: source !== video,
           filter: opts.filter,
           maskForFrame: opts.maskForFrame,
           girdi: size,
@@ -1986,11 +2093,11 @@ export function startLiveDepth(
             opts.onColorFrame?.(frame, mediaTime);
           } } : {}),
         });
+        const finish = source === video ? compute : async () => ({ ...await compute(), ahead: true as const });
+        if (!opts.overlap) return await finish();
+        return () => finish().catch(obsolete);
       } catch (error) {
-        if (!isCurrent()) return null;
-        // A failed frame may be retried even when playback is paused.
-        processedTime = Number.NaN;
-        throw error;
+        return obsolete(error);
       }
     },
     onDepth: (result) => {
@@ -2017,10 +2124,12 @@ export function startLiveDepth(
         depth = { ...raw, flowCoverage: 0 };
       }
       // Titreme filtresi referans yol çıktısının üstünde (bkz. kareStabilize).
-      if (stabilAcik && raw.depthModel === 'v2') {
+      if (stabilAcik && raw.depthModel !== 'vda') {
         depth = { ...depth, data: kareStabilize(depth.data, depth.width, depth.height,
           raw.luminance ?? null, canliStabil, raw.sourceWindow ?? null) };
       }
+      if (raw.depthModel === 'tiny') videoStats.tinyFrames++;
+      else if (raw.depthModel === 'v2') videoStats.smallFrames++;
       previousAccepted = depth;
       present(advanceClient ? advance(depth) : depth);
     },

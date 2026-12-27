@@ -12,7 +12,7 @@ const { createSplatMaterial } = await import('../src/shaders/splatMaterial.ts');
 const { createCrystalMaterial, createCrystalSplatMaterial } = await import('../src/shaders/crystalMaterial.ts');
 const originalDocument = globalThis.document;
 globalThis.document = { createElement: () => ({ width: 0, height: 0,
-  getContext: () => ({ fillRect() {}, fillText() {} }),
+  getContext: () => ({ fillRect() {}, fillText() {}, getImageData: () => ({ data: [] }) }),
 }) };
 const texture = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
 const visible = new THREE.Vector3(0, 1, 1);

@@ -173,7 +173,7 @@ const birincil = {
   borderStyle: 'solid' as const,
   borderColor: kenarDurum.bilgi,
   background: renk.vurguSakin,
-  color: '#f5d8b4',
+  color: renk.metin,
   cursor: 'pointer',
 };
 

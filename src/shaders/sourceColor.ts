@@ -1,3 +1,5 @@
+import { POINTS_DEPTH_RANGE } from '../engine/buffers.ts';
+
 /** Three uploads sRGB video into a linear-format GPU texture, so custom
  * shaders must decode it explicitly. Photo textures are decoded by sampling
  * their sRGB GPU format already. Keep alpha (AO/coverage) unchanged. */
@@ -32,6 +34,30 @@ export const LIVE_MASK_GLSL = /* glsl */ `
     vec2 p = sourceColorUv(uv) - uLiveMaskOffset;
     if (any(lessThan(p,vec2(0.0))) || any(greaterThan(p,vec2(1.0)))) return background;
     return texture2D(uLiveMask,p).r >= 0.5 ? 1.0 : background;
+  }
+`;
+
+// Photo samples stretched between a subject and the background behind it. The
+// front view keeps them (uReveal 0); from the side hiddenSurface.ts replaces them.
+export const TORN_GLSL = /* glsl */ `
+  uniform sampler2D uTorn;
+  uniform float uReveal;
+  /** side: how much of the subject's side, in depth units, is kept before its stretched tail. */
+  float tornAt(vec2 uv, float worldZ, float side) {
+    if (uReveal <= 0.0) return 0.0;
+    vec2 edge = texture2D(uTorn, uv).rg;
+    float depth = worldZ / ${POINTS_DEPTH_RANGE.toFixed(1)} + 0.5;
+    return uReveal * edge.g * smoothstep(side, side * 1.4, edge.r - depth);
+  }
+`;
+
+// The shell of an unseparated photo covers the whole source, so it can show the photo itself
+// instead of the 512² colour grid of the particles.
+export const SHELL_DETAIL_GLSL = /* glsl */ `
+  uniform sampler2D uShellDetail;
+  uniform float uShellDetailOn;
+  vec3 shellColor(vec2 uv, vec3 grid) {
+    return uShellDetailOn > 0.5 ? texture2D(uShellDetail, uv).rgb : grid;
   }
 `;
 

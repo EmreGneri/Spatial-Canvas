@@ -89,7 +89,7 @@ assert.match(app, /girdiAl: \(\) => canliGirdiBoyutu\(liveQualityRef\.current, v
 assert.match(app, /<LiveVideoControls/, 'reference video playback and quality controls are available');
 assert.match(app, /const liveQualityRef = useRef\(252\);/, 'live depth input is fixed at Dengeli 252 (no quality selector)');
 assert.doesNotMatch(app, /setLiveQuality/, 'no quality state left');
-assert.match(app, /maskeAl: \(\) => segmentRef\.current \? \(videoMask \?\? pausedPreparedMask\(video\.currentTime\)\) : null,/);
+assert.match(app, /maskeAl: \(\) => segmentRef\.current \? \(\(lookahead\?\.running && masksAhead\.newest\(\)\) \|\| videoMask \|\| pausedPreparedMask\(video\.currentTime\)\) : null,/);
 assert.match(app, /if \(segmentKapaliRef\.current \|\| iptal \|\| maskBusy/, 'mask capture is automatic unless the user turned separation off');
 assert.doesNotMatch(app, /localStorage\.getItem\(VIDEO_PROCESSING_KEY\)/, 'old stored preparation settings must not slow the default live path');
 assert.match(app, /get\('videoHazirla'\) === '1'/);
@@ -105,5 +105,5 @@ assert.match(src, /if \(flowClient && previous && raw\.mediaTime > previous\.med
 
 console.log(`OK video depth = reference pipeline pipeline${GOLDEN ? ' (golden output matched)' : ''}`);
 
-assert.match(app, /maskForFrame: frame => segmentRef\.current && !segmentKapaliRef\.current &&\s*fastReady\?\.frame === frame && fastReady\.job \? fastReady\.mask : null/, 'only the matching accepted live mask may replace the crop estimate');
+assert.match(app, /maskForFrame: frame => \{\s*const fast = segmentRef\.current && !segmentKapaliRef\.current \? fastFor\(frame\) : null;\s*return fast\?\.job \? fast\.mask : null;/, 'only the matching accepted live mask may replace the crop estimate');
 assert.match(src, /const aligned = \(colorFrame && opts\.maskForFrame\?\.\(colorFrame\)\) \?\? sm;/, 'without a matching mask the original path stays active');

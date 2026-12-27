@@ -571,6 +571,9 @@ export interface ImageSampleOptions {
    * points are subject. Points admitted only by the dilation then take the nearest subject texel's
    * colour instead of the wall's (audit 2026-10-31 item 9). Omitted: previous behaviour. */
   foregroundColorMask?: Float32Array;
+  /** Where a grid cell spans two or more source pixels, average all of them. The four bilinear taps skip
+   * the rest, which made hair and fabric of a large photo sparkle. */
+  areaAverage?: boolean;
 }
 
 /**
@@ -613,6 +616,14 @@ export function sampleImageGrid(
   const mask = opts.foregroundMask;
   const isolate = opts.foregroundColorIsolation !== false && !!mask && mask.length === depthW * depthH;
   const colorMask = opts.foregroundColorMask?.length === depthW * depthH ? opts.foregroundColorMask : null;
+  // First source pixel of every cell, and one past the last cell.
+  const cells = (from: number, to: number, size: number) => Int32Array.from({ length: grid + 1 },
+    (_, i) => Math.min(size, Math.max(0, Math.round((from + (to - from) * i / grid) * size))));
+  const win = opts.samplingWindow;
+  const spanX = imgW * (win ? win.x1 - win.x0 : 1), spanY = imgH * (win ? win.y1 - win.y0 : 1);
+  const average = opts.areaAverage && !remap && Math.max(spanX, spanY) >= 2 * grid && Math.min(spanX, spanY) >= grid;
+  const boxX = average ? cells(win?.x0 ?? 0, win?.x1 ?? 1, imgW) : null;
+  const boxY = average ? cells(win?.y0 ?? 0, win?.y1 ?? 1, imgH) : null;
   for (let j = 0; j < grid; j++) {
     // t = (j+0.5)/N: yukarıdan aşağı, CDF de o yönde kurulur (konumlarla
     // birebir — texel hizası bozulursa renkler parçacıklardan kayar).
@@ -635,11 +646,25 @@ export function sampleImageGrid(
       }
       // Only the foreground edge needs a different filter. Interior and
       // background keep the exact original result (including soft masks).
-      if (isolate && mask) {
-        const alpha = sampleBilinear(mask, depthW, depthH, (x + 0.5) / sx - 0.5, (y + 0.5) / sy - 0.5);
-        if (alpha >= 0.5 && !sampleForegroundRgb(rgb, imgW, imgH, x, y, colorMask ?? mask, depthW, depthH, out, o) && colorMask) {
-          nearestForegroundRgb(rgb, imgW, imgH, (x + 0.5) / sx - 0.5, (y + 0.5) / sy - 0.5, colorMask, depthW, depthH, out, o);
+      const alpha = isolate && mask ? sampleBilinear(mask, depthW, depthH, (x + 0.5) / sx - 0.5, (y + 0.5) / sy - 0.5) : 0;
+      const subject = alpha >= 0.5 ? colorMask ?? mask! : null;
+      if (boxX && boxY) {
+        const bx0 = Math.min(imgW - 1, boxX[i]), bx1 = Math.max(bx0 + 1, boxX[i + 1]);
+        const by0 = Math.min(imgH - 1, boxY[j]), by1 = Math.max(by0 + 1, boxY[j + 1]);
+        // At the subject's edge the cell would mix background in: the four taps below stay.
+        const inside = (px: number, py: number) => sampleBilinear(subject!, depthW, depthH, (px + 0.5) / sx - 0.5, (py + 0.5) / sy - 0.5) >= 0.5;
+        if (!subject || (inside(bx0, by0) && inside(bx1 - 1, by0) && inside(bx0, by1 - 1) && inside(bx1 - 1, by1 - 1))) {
+          let red = 0, green = 0, blue = 0;
+          for (let py = by0; py < by1; py++) for (let k = (py * imgW + bx0) * 3, end = (py * imgW + bx1) * 3; k < end; k += 3) {
+            red += rgb[k]; green += rgb[k + 1]; blue += rgb[k + 2];
+          }
+          const share = 1 / ((bx1 - bx0) * (by1 - by0));
+          out[o] = red * share; out[o + 1] = green * share; out[o + 2] = blue * share;
+          continue;
         }
+      }
+      if (subject && !sampleForegroundRgb(rgb, imgW, imgH, x, y, subject, depthW, depthH, out, o) && colorMask) {
+        nearestForegroundRgb(rgb, imgW, imgH, (x + 0.5) / sx - 0.5, (y + 0.5) / sy - 0.5, colorMask, depthW, depthH, out, o);
       }
     }
   }

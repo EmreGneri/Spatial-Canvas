@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { yuzNoktalari } from './engine/vision/yuzTespit';
 import { videoYuzYukle, type VideoYuz } from './engine/vision/videoYuz';
 import { beginPhotoMeasurement } from './engine/photoMeasurement';
-import { yuzRolyefHaritasi, type YuzRolyefi } from './engine/reconstruction/yuzRolyef';
+import { yuzleriBirlestir, yuzRolyefHaritasi, type YuzRolyefi } from './engine/reconstruction/yuzRolyef';
 import { photoPerspectiveEnabled, type PhotoCameraInput } from './engine/reconstruction/photoPerspective';
 import { readExifFocal } from './vendor/splat.js/io/exif.js';
 import { estimateDepth, depthDevice, FOTO_KALITE, loadDepthModel, luminanceHeightMap, resetLuminanceState } from './depth';
@@ -12,13 +12,17 @@ import { segmentForeground, preloadPhotoMaskBytes } from './engine/reconstructio
 import { resampleBilinear } from './engine/reconstruction/silhouette';
 import { captureLiveMask, estimateMaskShift, shiftLiveMask } from './engine/vision/liveMask';
 import { createPresentedMaskTracker, type MaskAnchor } from './engine/vision/presentedMask';
+import { BetweenDepthClient, PictureReader, VideoSurfaceClient, type PreparedSurface } from './engine/vision/videoSurfaceClient';
+import type { VideoSurfaceState } from './engine/reconstruction/videoSurface';
+import { lookaheadSupported, mediaDelta, MediaTimeline, VideoLookahead } from './engine/vision/lookahead';
+import { onNextPicture } from './engine/vision/videoPicture';
 import { fastMaskModel, loadPersonMaskWorker, type PersonMask, type PersonMaskWorker } from './engine/vision/personMask';
 import { liveInterpolationEnabled, shouldPresentLiveDepth } from './engine/vision/liveDepthFlow';
 import { estimatePreparationSeconds, prepareVideoDepth, videoPreparationPolicy, type VideoDepthHandle, type VideoDepthProgress, type VideoMaskCapture } from './engine/vision/videoPrecompute';
 import { startBufferedVideoPlayback } from './engine/vision/bufferedVideoPlayback';
 import { logMaskJob, videoStats, type VideoMaskJob } from './engine/vision/videoStats';
 import { maskeOverlayKaynagi, type OverlayMask } from './ui/maskOverlay';
-import { previewNextAt } from './engine/vision/previewBudget';
+import { pictureThumb } from './engine/vision/videoExposure';
 import { Engine } from './engine';
 import { VIDEO_EDGE_CLEANUP_DEFAULT } from './engine/Engine';
 import { ControlPanel } from './ui/ControlPanel';
@@ -28,7 +32,7 @@ import { createNeonWireMaterial, NEON_PARAMS } from './shaders/neonWireMaterial'
 import { createSolidMaterial, SOLID_PARAMS } from './shaders/solidMaterial';
 import { createSplatMaterial, SPLAT_FLATTEN, SPLAT_PARAMS } from './shaders/splatMaterial';
 import { createCrystalMaterial, createCrystalSplatMaterial, CRYSTAL_PARAMS } from './shaders/crystalMaterial';
-import { ModeSelector, type RenderMode } from './ui/ModeSelector';
+import { ModeSelector, SahneAraclari, type RenderMode } from './ui/ModeSelector';
 import { CapturePanel } from './ui/CapturePanel';
 import { MetricsPanel } from './ui/MetricsPanel';
 import { NodeGraphEditor } from './ui/NodeGraphEditor';
@@ -38,16 +42,18 @@ import { TransportSerit } from './ui/TransportSerit';
 import { LiveVideoControls, type LiveVideoStats } from './ui/LiveVideoControls';
 import { liveGeometryAgeMs } from './ui/liveVideoStats';
 import { KutuphanePaneli } from './ui/KutuphanePaneli';
-import { kaynakBelirle } from './ui/presetOnizleme';
+import { kaynakBelirle, kaynakDinle } from './ui/presetOnizleme';
+import { modKapakCek, modKapaklariOku, modKapaklariUret } from './ui/modOnizleme';
 import { soganAcilisGerekliMi, sunumAcikMi } from './ui/sunumModu';
+import { TamEkranDugmesi } from './ui/TamEkranDugmesi';
 import { applyRenderState, serializeRenderState } from './shaders/renderPreset';
-import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
+import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, HIZLI_MASKE_TUTMA_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
 import { VIDEO_BODY_DEPTH_RATIO } from './engine/reconstruction/sampler';
-import { categorySignals, classifyCategory, faceHeightFraction, faceHeightFromWeight, headCropFaceHeight, maskHeightFraction, type CategoryInput } from './ui/category';
+import { categorySignals, classifyCategory, faceHeightFraction, faceHeightFromWeight, headCropFace, maskHeightFraction, type CategoryInput } from './ui/category';
 import { useDarEkran } from './ui/useDarEkran';
 import { ACILIS_BOY, ACILIS_EN, ACILIS_NOTU, acilisDerinligi, BINALAR, GOK, KURE, UFUK_Y, ZEMIN } from './ui/acilisSahnesi';
 import { indirmeDinle, indirmeSifirla } from './indirmeIlerleme';
-import { birincilDugme, bosluk, cam, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
+import { birincilDugme, bosluk, cam, komut, makineSesi, dugme as temaDugme, led, MONO, renk, SANS, yaricap, yazi, yuzey } from './ui/tema';
 import { YetenekUyarisi } from './ui/YetenekUyarisi';
 import { Egitim3D } from './ui/Egitim3D';
 import { EgitimGrafik } from './ui/EgitimGrafik';
@@ -102,6 +108,12 @@ const LUMINANCE_SMOOTHING_ALPHA = 0.12;
 const LUMINANCE_MOTION_GAIN = 6;
 /** Video hazırlanırken canlı V2 çıkarımları arası en az süre (GPU kuyruğu paylaşılır). */
 const PREPARING_LIVE_INFER_MS = 500;
+/** A mask computed ahead may stand in for a picture this close to its own (s): one skipped frame. */
+const MASK_NEIGHBOUR = 0.05;
+/** Depth frames further apart than this (s) are not carried to the pictures between them. */
+const BETWEEN_MAX_GAP = 1;
+/** Slow device: a picture between two masks this far apart (s) takes the closer one, at most half of it away. */
+const MASK_BRIDGE = 0.35;
 const VIDEO_STAGE_LABEL: Record<VideoDepthProgress['stage'], string> = {
   loading: 'yükleniyor', decoding: 'kareler çözülüyor', processing: 'işleniyor',
   finalizing: 'derinlik kaydediliyor',
@@ -293,6 +305,20 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   /** Geniş ekranda sahne pencerenin tamamını kaplar, paneller üstte durur.
    *  Dar ekranda eski düzen (kutu + altında paneller) aynen kalır. */
   const tamEkran = !dar;
+  /** Yalnız görüntü: tarayıcı tam ekranı (F11 gibi), arayüz gizli, resim ekranı doldurur. */
+  const [yalnizSahne, setYalnizSahne] = useState(false);
+  useEffect(() => {
+    const degisti = () => setYalnizSahne(!!document.fullscreenElement && document.fullscreenElement === containerRef.current);
+    document.addEventListener('fullscreenchange', degisti);
+    return () => document.removeEventListener('fullscreenchange', degisti);
+  }, []);
+  useEffect(() => { engine?.setPictureFill(yalnizSahne); }, [engine, yalnizSahne]);
+  const tamEkranGec = () => {
+    if (document.fullscreenElement) { void document.exitFullscreen(); return; }
+    // Tarayıcı izin vermezse (iPhone'da tam ekran yalnız <video> içindir) sahne pencereyi kaplar.
+    if (yalnizSahne || !document.fullscreenEnabled) { setYalnizSahne(!yalnizSahne); return; }
+    containerRef.current!.requestFullscreen({ navigationUI: 'hide' }).catch(() => setYalnizSahne(true));
+  };
   /** Kütüphane kapalı başlar, üst satırdaki düğmeyle açılır (tuval ana odak). */
   const [libraryVisibility, setLibraryVisibility] = useState<boolean | null>(null);
   const [activeLibraryPreset, setActiveLibraryPreset] = useState<string | null>(null);
@@ -366,7 +392,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
    * ve hiçbir effect'e bağımlılık eklemez.
    */
   const [sunum] = useState(() => sunumAcikMi(window.location.search));
-  const kutuphaneAcik = libraryVisibility ?? (tamEkran && !sunum);
+  /**
+   * Preset kütüphanesi açılışta KAPALI.
+   *
+   * Masaüstünde varsayılan AÇIKTI: ölçüldü, ekranın ~%33'ünü kaplıyor ve
+   * sekiz kapağın sekizinde de "önizleme yok" yazıyordu — yani ilk izlenim,
+   * ekranın üçte biri yarım kalmış bir panel. Kapak üretimi kullanıcının
+   * kendi sahnesini gerektiriyor, o yüzden açılışta dolu olması mümkün
+   * değil. Kapalı başlar; "ileri araçlar → presetler" ile açılır.
+   */
+  const kutuphaneAcik = libraryVisibility ?? false;
   /** Soğuk açılış yalnız BİR KEZ tetiklenir. */
   const soganTetiklendi = useRef(false);
   // CapturePanel (hızlı 3B harita) kendi Depth Anything çıkarımını koşar —
@@ -724,9 +759,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       const kategoriBelirle = () => kategoriSozu ??= (async () => {
         if (photoFace === undefined) photoFace = await (photoFacePending ?? yuzNoktalari(source));
         const m = mask ? { data: mask, width: maskW, height: maskH } : null;
-        const kirpik = !photoFace && m ? await headCropFaceHeight(source, m, yuzNoktalari) : null;
+        if (!photoFace && m) photoFace = await headCropFace(source, m, yuzNoktalari);
         return classifyCategory(categorySignals(source, { ...categoryMask, mask: m,
-          faceHeight: photoFace ? faceHeightFraction(photoFace.noktalar) : kirpik }));
+          faceHeight: photoFace ? faceHeightFraction(photoFace.noktalar) : null }));
       })();
       if (analitikDerinlik) {
         depth = { data: analitikDerinlik, width: source.width, height: source.height };
@@ -807,13 +842,22 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       let rolyef: YuzRolyefi | null = null;
       if (YUZ_GUCU > 0 && !analitikDerinlik) {
         const t3 = performance.now();
-        const yuz = photoFace === undefined ? await olc('face.pipeline', () => photoFacePending ?? yuzNoktalari(source)) : photoFace;
+        let yuz = photoFace === undefined ? await olc('face.pipeline', () => photoFacePending ?? yuzNoktalari(source)) : photoFace;
         if (!isCurrent()) return;
         photoFace = yuz;
-        rolyef = yuz ? olcSync('geometry.face-relief-map', () => yuzRolyefHaritasi(yuz.noktalar, depth.width, depth.height, YUZ_GUCU,
-          new URLSearchParams(location.search).get('yuz') === null, yuz.ucgenler)) : null;
+        if (!yuz) {
+          // A full-body figure: the face is found only in the head crop, which the category step reads.
+          await kategoriBelirle().catch(() => {});
+          if (!isCurrent()) return;
+          yuz = photoFace;
+        }
+        const bulunan = yuz;
+        rolyef = bulunan ? olcSync('geometry.face-relief-map', () => yuzleriBirlestir([bulunan.noktalar, ...(bulunan.digerleri ?? [])]
+          .map((noktalar) => yuzRolyefHaritasi(noktalar, depth.width, depth.height, YUZ_GUCU,
+            new URLSearchParams(location.search).get('yuz') === null, bulunan.ucgenler))
+          .filter((r): r is YuzRolyefi => !!r))) : null;
         say(rolyef
-          ? `yüz rölyefi              ${Math.round(performance.now() - t3)} ms  (${yuz!.noktalar.length} nokta, güç tavanı ×${YUZ_GUCU})`
+          ? `yüz rölyefi              ${Math.round(performance.now() - t3)} ms  (${1 + (rolyef.digerleri?.length ?? 0)} yüz, güç tavanı ×${YUZ_GUCU})`
           : 'yüz rölyefi: yüz bulunamadı, uygulanmadı');
       }
       engineRef.current!.setYuzRolyefi(rolyef, photoFace);
@@ -862,7 +906,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     luminanceFrameRef.current = null;
   }
 
-  function startLuminanceLoop(source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement, label: string) {
+  /**
+   * `waiting`: a depth model is on its way. The plain picture is shown until then: brightness taken for
+   * depth looked like a broken scene for the 7 s (25 s on a busy GPU) the model needs to start.
+   */
+  function startLuminanceLoop(source: HTMLCanvasElement | HTMLVideoElement | HTMLImageElement, label: string, waiting = false) {
     clearTimer(); // kaynağı bırakmaz — teardownSource'u çağıran taraf yapar
     cancelLuminanceFrame();
     luminanceActiveRef.current = true;
@@ -891,8 +939,13 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // Video ilk kareyi çözmeden drawImage boş/hatalı çizer.
       if (source instanceof HTMLVideoElement && source.readyState < 2) return;
       const t0 = performance.now();
-      // Only while a live model is starting; the no-WebGPU fallback keeps every frame.
-      if (liveDepthStopRef.current && t0 < nextAt) return;
+      if (waiting) {
+        if (t0 < nextAt) return;
+        nextAt = t0 + 500;
+        engine.measureVideoEnergy(pictureThumb(source));
+        if (!prev) engine.setDepth(prev = new Float32Array(64 * 64).fill(0.5), 64, 64);
+        return;
+      }
       const hm = luminanceHeightMap(source, 256, {
         // GÜN 6/C: işaretli mikro rölyef + netlik (defocus) ipucu + ölçülü
         // merkez vurgusu. Netlik ipucu asıl yapıyı taşır (özne net → yakın),
@@ -919,7 +972,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         prev = new Float32Array(data); // ilk kare / yeni boyut: ham + kopya
       }
       engineRef.current!.setDepth(data, hm.width, hm.height);
-      nextAt = previewNextAt(t0, performance.now());
       if (performance.now() - lastLog > 2000) {
         lastLog = performance.now();
         say(`luminance · ${label} · ${Math.round(performance.now() - t0)} ms`);
@@ -1030,11 +1082,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
    * arrives. The mask is refreshed only after measured drift; otherwise its
    * GPU cost would make live depth less responsive.
    */
-  function startVideoDepth(video: HTMLVideoElement, label: string) {
+  function startVideoDepth(video: HTMLVideoElement, label: 'video' | 'kamera') {
     setVideoLook(true);
     engineRef.current?.setRealtimeVideoColor(!liveInterpolationEnabled());
     const isCurrent = captureGeneration(sourceGenRef);
-    startLuminanceLoop(video, label);
+    startLuminanceLoop(video, label, true);
     let iptal = false;
     setPlaybackVideo(video);
     setLiveStats({ path: 'loading', hz: 0, inferenceMs: 0, width: 0, height: 0,
@@ -1052,10 +1104,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     let fastWorker: PersonMaskWorker | null = null;
     let fastRequested = false;
     let fastActive = false;
-    // Worker result for a grabbed colour frame, computed during the depth model's GPU wait.
-    let fastReady: { frame: ImageData; startAt: number; doneAt: number; mask: PersonMask; coverage: number; job: VideoMaskJob | null } | null = null;
+    /** When the last accepted fast mask came; -Infinity until this scene has shown a person. */
+    let personAt = -Infinity;
+    // Worker results for grabbed colour frames, computed during the depth model's GPU wait. The next
+    // frame is captured while the previous one is still being filtered, so keep the last few.
+    type FastResult = { frame: ImageData; startAt: number; doneAt: number; mask: PersonMask; coverage: number; job: VideoMaskJob | null };
+    let fastResults: FastResult[] = [];
+    const fastFor = (frame: ImageData | undefined) => fastResults.find(r => r.frame === frame) ?? null;
     // Only a frame the Worker really received can miss its depth frame (videoStats.fastMaskMisses).
-    let fastSentFrame: ImageData | null = null;
+    const fastSent = new WeakSet<ImageData>();
+    const fastPending = new WeakMap<ImageData, Promise<void>>();
     // A Worker result from before a seek must not reach the shader.
     let fastEpoch = 0;
     let overlayTime = -Infinity;
@@ -1067,7 +1125,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       fastWorker = null;
       displayAnchor = null;
       fastActive = false;
-      fastReady = null;
+      fastResults = [];
       if (videoMask?.fast) videoMask = null;
       engineRef.current?.setVideoLiveMask(null);
       say(`hızlı maske durdu, IS-Net ile devam: ${err instanceof Error ? err.message : String(err)}`);
@@ -1084,6 +1142,20 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     let maskRevision = 0;
     let requestedRevision = segmentRevisionRef.current;
     let lastDepth: LiveDepthResult | null = null;
+    // Uploaded video: masks and depth are computed from a copy that plays a moment ahead and are
+    // shown with their own picture. Null (camera, short clip, unsupported): the direct path below.
+    const lookahead = label === 'video' && lookaheadSupported(video)
+      ? new VideoLookahead(video) : null;
+    const stopLookahead = () => {
+      if (!lookahead) return;
+      lookahead.stop();
+      surfaces?.stop();
+      between?.stop();
+      pictureReader?.stop();
+      engineRef.current?.followPicture(null);
+    };
+    const masksAhead = new MediaTimeline<PersonMask & { mediaTime: number }>(time => lookahead!.ahead(time));
+    const depthsAhead = new MediaTimeline<LiveDepthResult>(time => lookahead!.ahead(time));
     // Mask track of the last prepared frame: the paused detailed (V2) frame reuses it.
     let preparedMask: { data: Float32Array; width: number; height: number; mediaTime: number } | null = null;
     const pausedPreparedMask = (time: number) =>
@@ -1096,9 +1168,24 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     let govdeAday: 'govde' | 'portre' | null = null, govdeAdaySayi = 0;
     engineRef.current?.setVideoDerinlikOrani(undefined);
     let videoYuz: VideoYuz | null = null;
-    let yuzIzgara: [number, number] | null = null;
     const yuzOtomatik = new URLSearchParams(location.search).get('yuz') === null;
     if (VIDEO_YUZ && YUZ_GUCU > 0) void videoYuzYukle().then((v) => { if (!iptal) videoYuz = v; }, (err) => console.warn('[videoYuz]', err));
+    // Depth computed ahead waits for its picture; the face worker only remembers its latest answer.
+    const facesAhead = new WeakMap<LiveDepthResult, { relief: ReturnType<VideoYuz['al']>; result: ReturnType<VideoYuz['sonuc']> }>();
+    // Its particle surface is computed in the meantime; the state follows from the previous surface.
+    const surfaces = lookahead ? new VideoSurfaceClient() : null;
+    const surfacesAhead = new WeakMap<LiveDepthResult, PreparedSurface>();
+    let surfaceState: VideoSurfaceState | null = null;
+    // The pictures between two depth frames get their own geometry, carried along the motion (`?araDerinlik=0`: off).
+    const between = lookahead && new URLSearchParams(location.search).get('araDerinlik') !== '0' ? new BetweenDepthClient() : null;
+    const pictureReader = between && new PictureReader();
+    let picturesAhead: { time: number; image: ImageData; mask: PersonMask | null }[] = [];
+    let aheadEpoch = 0;
+    let depthAhead: { d: LiveDepthResult; mask: PersonMask | null } | null = null;
+    const faceAt = (time: number, d: LiveDepthResult) => {
+      const near = videoYuz?.yakin(time);
+      return near === undefined ? { relief: videoYuz?.al(d.colorFrame) ?? null, result: videoYuz?.sonuc(d.colorFrame) } : { relief: near, result: near };
+    };
     const applyDepth = (d: LiveDepthResult, fromCache = false) => {
       if (iptal || !isCurrent() || videoRef.current !== video) return;
       // Duraklatılmış karede canlı 378 sonucu hazır kareyi bilerek geçer (aynı medya zamanı).
@@ -1110,22 +1197,24 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // position from the model). No colour frame or no face: plain model depth.
       // Face relief on the frame this depth came from, as in the photo path (shape from the face mesh,
       // position from the model). Built in a Worker during inference; no face: plain model depth.
-      yuzIzgara = [d.width, d.height];
-      engineRef.current?.setYuzRolyefi(videoYuz?.al(d.colorFrame, d.width, d.height) ?? null);
+      const heldFace = facesAhead.get(d);
+      engineRef.current?.setYuzRolyefi((heldFace ? heldFace.relief : videoYuz?.al(d.colorFrame)) ?? null);
       engineRef.current?.setDepth(d.data, d.width, d.height,
-        mask?.data, mask?.width, mask?.height, d.colorFrame, d.flowConfidence);
+        mask?.data, mask?.width, mask?.height, d.colorFrame, d.flowConfidence, undefined, surfacesAhead.get(d));
       // Late depth results must not rewind a motion-aligned preview.
       if (!maskOverlayOnRef.current || video.paused || !segmentRef.current || d.mediaTime >= overlayTime) {
         appliedVideoMaskRef.current = mask ?? null;
         if (maskOverlayOnRef.current && (mask?.data ?? null) !== drawnOverlayMaskRef.current) drawMaskOverlay();
       }
       if (mask && mask === videoMask && videoMask.job && videoMask.job.appliedAt === null) videoMask.job.appliedAt = performance.now();
-      statsFrames++; totalFrames++;
+      videoStats.geometryTime = d.mediaTime;
+      if (!d.interpolated) { statsFrames++; totalFrames++; }
       const statsNow = performance.now();
       if (video.paused || totalFrames === 1 || statsNow - statsAt >= 250) {
         setLiveStats({ path: 'depth', hz: statsFrames * 1000 / Math.max(1, statsNow - statsAt),
           inferenceMs: d.inferenceMs, width: d.width, height: d.height, frames: totalFrames,
-          mediaTime: d.mediaTime, geometryAgeMs: liveGeometryAgeMs(video.currentTime,
+          mediaTime: d.mediaTime, geometryAgeMs: d.ahead && lookahead
+            ? Math.max(0, -lookahead.ahead(d.mediaTime) * 1000 / video.playbackRate) : liveGeometryAgeMs(video.currentTime,
             d.mediaTime, video.playbackRate, video.duration, video.loop) });
         statsFrames = 0; statsAt = statsNow;
       }
@@ -1144,10 +1233,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             ...(accepted ? { subjectHeight: maskHeightFraction(categoryMask.data, categoryMask.width, categoryMask.height) } : {}) };
         }
         // Face from the face-relief Worker (no extra model): its map gives the face height; null = no face.
-        const yuz = videoYuz?.sonuc(d.colorFrame);
+        const yuz = heldFace ? heldFace.result : videoYuz?.sonuc(d.colorFrame);
         if (yuz !== undefined) {
           signals.faceDetected = yuz !== null;
-          if (yuz && yuz.agirlik.length === d.width * d.height) signals.faceHeight = faceHeightFromWeight(yuz.agirlik, d.width, d.height);
+          if (yuz?.izgara) signals.faceHeight = faceHeightFromWeight(yuz.agirlik, yuz.izgara.genislik, yuz.izgara.yukseklik);
         }
         const kategoriSonuc = classifyCategory({ ...signals, frame: d.colorFrame });
         console.info('[category:video]', kategoriSonuc);
@@ -1160,7 +1249,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       }
     };
     videoDepthRefreshRef.current = () => {
-      if (!iptal && isCurrent() && lastDepth) applyDepth(lastDepth, preparedVideoUsableRef.current);
+      if (iptal || !isCurrent()) return;
+      if (lastDepth) applyDepth(lastDepth, preparedVideoUsableRef.current);
+      else if (liveDepthStopRef.current && luminanceActiveRef.current) startLuminanceLoop(video, label, true);
     };
     preparedFramePresenterRef.current = (frame) => {
       if (iptal || !isCurrent() || videoRef.current !== video) return;
@@ -1184,7 +1275,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       maskRevision++;
       overlayTime = -Infinity;
       fastEpoch++;
-      fastReady = null;
+      fastResults = [];
+      masksAhead.clear();
       displayAnchor = null;
       if (lastDepth) lastDepth = { ...lastDepth, flowMask: undefined };
       videoMask = null;
@@ -1278,6 +1370,13 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         })
         .finally(() => { maskBusy = false; });
     };
+    const personSeen = () => {
+      personAt = performance.now();
+      if (fastBudgetFrom !== null) fastBudgetFrom = personAt;
+    };
+    const personNear = () => performance.now() - personAt < HIZLI_MASKE_TUTMA_MS;
+    // While a person of this scene is separated, separation's own closing threshold decides.
+    const isPerson = (coverage: number) => hizliMaskeKullan(coverage, fastActive || (segmentRef.current && personAt > -Infinity));
     const isNetWaits = () => isNetErtelensinMi({ hizliYol: !!fastModel, kararVerildi: fastSettled, duraklatildi: video.paused,
       gizli: document.visibilityState === 'hidden',
       gecenMs: fastBudgetFrom === null ? 0 : performance.now() - fastBudgetFrom });
@@ -1285,7 +1384,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       if (fastModel && !fastRequested && !segmentKapaliRef.current) {
         fastRequested = true;
         armIsNetFallback();
-        void loadPersonMaskWorker(fastModel).then((w) => { if (!iptal) fastWorker = w; })
+        void loadPersonMaskWorker(fastModel).then((w) => { if (!iptal) { fastWorker = w; startIsNetBudget(); } })
           .catch((err) => {
             say(`hızlı maske yüklenemedi, IS-Net ile devam: ${err instanceof Error ? err.message : String(err)}`);
             releaseIsNet();
@@ -1310,6 +1409,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     const budgetStop = new AbortController();
     let budgetTimer: ReturnType<typeof setTimeout> | undefined;
     const budgetSpent = () => {
+      // A fast mask of a person came in meanwhile: only the depth model is still loading.
+      const left = HIZLI_MASKE_BUTCE_MS - (performance.now() - fastBudgetFrom!);
+      if (left > 20) { budgetTimer = setTimeout(budgetSpent, left); return; }
       if (document.visibilityState !== 'hidden') { releaseIsNet(); return; }
       document.addEventListener('visibilitychange', () => {
         fastBudgetFrom = performance.now();
@@ -1318,9 +1420,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     };
     const armIsNetFallback = () => {
       if (fastBudgetFrom !== null) return;
+      fastBudgetFrom = Infinity;
+      video.addEventListener('pause', releaseIsNet, { once: true, signal: budgetStop.signal });
+    };
+    // From when the fast path can answer. Its own loading counted before: on a busy GPU or a slow line the
+    // 88 MB model started on top of it and held the depth model up as well (a mask after 23 s).
+    const startIsNetBudget = () => {
       fastBudgetFrom = performance.now();
       budgetTimer = setTimeout(budgetSpent, HIZLI_MASKE_BUTCE_MS);
-      video.addEventListener('pause', releaseIsNet, { once: true, signal: budgetStop.signal });
     };
     liveDepthStopRef.current = () => {
       iptal = true;
@@ -1336,6 +1443,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         setLiveStats(previous => ({ ...previous, path: 'fallback' }));
         liveDepthStopRef.current = null;
         say('canlı derinlik: WebGPU yok; parlaklık vekiliyle devam');
+        startLuminanceLoop(video, label);
         return;
       }
       say(`canlı derinlik başlıyor · video ${video.videoWidth}x${video.videoHeight} · ${video.duration.toFixed(1)} sn`);
@@ -1354,13 +1462,51 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       let lastPreparingInfer = -Infinity;
       let lastCutMaskReset = -Infinity;
       let lastDisplayRequest = -Infinity;
-      let displayCostMs = 24;
-      const trackMask = createPresentedMaskTracker(video, () => {
+      // Newest decoded picture that arrived while the mask worker was busy. It runs next, so a mask
+      // never waits for another decode. One is kept; an older one is worthless.
+      let waitingDisplay: { frame: ImageData; mediaTime: number; epoch: number } | null = null;
+      const runWaitingDisplay = () => {
+        const next = waitingDisplay;
+        waitingDisplay = null;
+        if (next && next.epoch === fastEpoch) requestDisplayMask(next.frame, next.mediaTime);
+      };
+      /** Is `time` a later picture than this mask's? Around the loop too: 0.1 s follows 16.3 s. Comparing the
+       * plain times left a looping clip without a mask until the depth driver noticed the loop. */
+      const after = (time: number, mask: { mediaTime: number } | null) =>
+        !mask || mediaDelta(time, mask.mediaTime, video.duration, video.loop) > 0;
+      const requestDisplayMask = (frame: ImageData, mediaTime: number) => {
+        // A global shift cannot follow fingers, arms or a turning head.
+        // Refresh only the displayed silhouette, leaving fastResults paired
+        // with the exact frame sent to the depth model.
+        const worker = fastWorker;
+        if (!worker || worker.broken || iptal || video.paused || !segmentRef.current || segmentKapaliRef.current) return;
+        if (fastSettled && !fastActive && !displayAnchor) return;
+        if (!after(mediaTime, videoMask) || !after(mediaTime, displayAnchor)) return;
+        const epoch = fastEpoch;
+        if (!worker.idle) { waitingDisplay = { frame, mediaTime, epoch }; return; }
+        lastDisplayRequest = performance.now();
+        void worker.segment(frame).then(mask => {
+          if (!mask || iptal || !isCurrent() || worker !== fastWorker || epoch !== fastEpoch
+            || videoRef.current !== video || video.seeking || video.paused
+            || !segmentRef.current || segmentKapaliRef.current
+            || (videoMask && after(videoMask.mediaTime, { mediaTime })) || !after(mediaTime, displayAnchor)) return;
+          let foreground = 0;
+          for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
+          if (isPerson(foreground / mask.data.length)) {
+            displayAnchor = { ...mask, colorFrame: frame, mediaTime };
+            personSeen();
+          }
+        }, err => { if (!iptal && worker === fastWorker) stopFastMask(err); }).then(runWaitingDisplay);
+      };
+      const trackMask = createPresentedMaskTracker(video, (time) => {
         if (iptal || !isCurrent() || videoRef.current !== video || !segmentRef.current ||
             segmentKapaliRef.current || (preparedMask && preparedVideoUsableRef.current &&
             preparedVideoRef.current?.hasFrame(video.currentTime))) return null;
-        if (displayAnchor && (!videoMask || displayAnchor.mediaTime >= videoMask.mediaTime)) return displayAnchor;
-        return videoMask ? { ...videoMask, data: videoMask.captured } : null;
+        const display = displayAnchor && (!videoMask || !after(videoMask.mediaTime, displayAnchor));
+        const anchor = display ? displayAnchor : videoMask;
+        // From before the loop: without an anchor the tracker asks for a new mask at once.
+        if (!anchor || (time < anchor.mediaTime - 0.05 && after(time, anchor))) return null;
+        return display ? displayAnchor : { ...videoMask!, data: videoMask!.captured };
       }, (anchor,dx,dy,lost) => {
         if (videoRef.current !== video || !isCurrent()) return;
         if (lost) maskLost = true;
@@ -1373,126 +1519,233 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         }
         if (used && anchor?.colorFrame === displayAnchor?.colorFrame && displayAnchor?.job && displayAnchor.job.appliedAt === null)
           displayAnchor.job.appliedAt = performance.now();
-      }, (frame, mediaTime) => {
-        // A global shift cannot follow fingers, arms or a turning head.
-        // Refresh only the displayed silhouette, leaving fastReady paired
-        // with the exact frame sent to the depth model.
-        const worker = fastWorker;
-        if (!worker?.idle || video.paused || !segmentRef.current || segmentKapaliRef.current) return;
-        if (fastSettled && !fastActive && !displayAnchor) return;
-        const latest = Math.max(videoMask?.mediaTime ?? -Infinity, displayAnchor?.mediaTime ?? -Infinity);
-        // One attempt per decoded frame. Only idle workers accept display jobs.
-        const started = performance.now();
-        const interval = Math.min(60, Math.max(12, displayCostMs * 1.2));
-        if (mediaTime <= latest || started - lastDisplayRequest < interval ||
-            (mediaTime - latest) * 1000 < interval * 0.75) return;
-        lastDisplayRequest = started;
-        const epoch = fastEpoch;
-        void worker.segment(frame).then(mask => {
-          if (epoch === fastEpoch && mask) {
-            const elapsed = Math.min(100, performance.now() - started);
-            displayCostMs += (elapsed - displayCostMs) * 0.35;
-          }
-          if (!mask || iptal || !isCurrent() || worker !== fastWorker || epoch !== fastEpoch
-            || videoRef.current !== video || video.seeking || video.paused
-            || !segmentRef.current || segmentKapaliRef.current
-            || mediaTime < (videoMask?.mediaTime ?? -Infinity) || mediaTime <= (displayAnchor?.mediaTime ?? -Infinity)) return;
-          let foreground = 0;
-          for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
-          if (hizliMaskeKullan(foreground / mask.data.length, fastActive)) {
-            displayAnchor = { ...mask, colorFrame: frame, mediaTime };
-          }
-        }, err => { if (!iptal && worker === fastWorker) stopFastMask(err); });
-      }, () => {
-        // Bootstrap the first mask before the depth model has warmed up.
+      }, requestDisplayMask, () => {
+        // Bootstrap the first mask before the depth model has warmed up, and one for a person whose masks
+        // from the look-ahead come too late (busy GPU): nothing else asks for a picture without an anchor.
         if (iptal || !isCurrent() || !fastWorker?.idle || video.paused || !segmentRef.current
-          || segmentKapaliRef.current || fastSettled || performance.now() - lastDisplayRequest < 90) return null;
+          || segmentKapaliRef.current || (fastSettled && !fastActive) || performance.now() - lastDisplayRequest < 90) return null;
         const { w, h } = liveGrabSize(video.videoWidth, video.videoHeight);
         return { width: w, height: h };
       });
-      const stopTracking = engineRef.current!.followVideoMask(video,trackMask);
+      const stopTracking = engineRef.current!.followVideoMask(video, (time, frame) => {
+        // The mask of the very picture on screen (or its neighbour) needs no tracking and no readback.
+        const ready = lookahead ? masksAhead.near(MASK_NEIGHBOUR, MASK_BRIDGE) : null;
+        if (!ready) { trackMask(time, frame); return; }
+        const used = engineRef.current?.setVideoLiveMask(ready);
+        if (used && maskOverlayOnRef.current && appliedVideoMaskRef.current?.data !== ready.data) {
+          overlayTime = video.currentTime;
+          appliedVideoMaskRef.current = ready;
+          drawMaskOverlay();
+        }
+      });
+      // Pictures already on their way to the mask Worker: the depth frame of the same picture shares its mask.
+      let streamJobs: { time: number; mask: Promise<PersonMask | null> }[] = [];
+      // The whole scene is drawn: no mask is needed, but the motion in these pictures carries the geometry
+      // between two depth frames, and the face relief follows them.
+      const readAhead = (copy: HTMLVideoElement) => {
+        if (!pictureReader || !lookahead?.running || preparedVideoUsableRef.current) return;
+        const { w, h } = liveGrabSize(video.videoWidth, video.videoHeight), epoch = aheadEpoch;
+        let picture: ReturnType<PictureReader['read']>;
+        try { picture = pictureReader.read(copy, w, h); } catch { return; } // no picture to take right now
+        if (!picture) return;
+        const { time } = picture;
+        void picture.image.then(image => {
+          if (!image || iptal || epoch !== aheadEpoch) return;
+          picturesAhead = [...picturesAhead.slice(-63), { time, image, mask: null }];
+          videoYuz?.iste(image, YUZ_GUCU, yuzOtomatik, time);
+        });
+      };
+      const streamMask = () => {
+        if (iptal || !lookahead) return;
+        const { copy } = lookahead, worker = fastWorker, epoch = fastEpoch;
+        onNextPicture(copy, streamMask);
+        if (!segmentRef.current || segmentKapaliRef.current) { readAhead(copy); return; }
+        if (!worker || worker.broken || !lookahead.running
+          || (fastSettled && !fastActive && !personNear()) || preparedVideoUsableRef.current) return;
+        const { w, h } = liveGrabSize(video.videoWidth, video.videoHeight);
+        let job: ReturnType<PersonMaskWorker['stream']>;
+        try { job = worker.stream(copy, w, h); } catch { return; } // no picture to take right now
+        if (!job) return;
+        streamJobs = [...streamJobs.slice(-7), job];
+        job.mask.then(mask => {
+          if (!mask || iptal || epoch !== fastEpoch || worker !== fastWorker || !segmentRef.current) return;
+          let foreground = 0;
+          for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
+          const person = isPerson(foreground / mask.data.length);
+          // While separation is held over a dip, the small mask of this very picture beats the last large one.
+          if (!person && !(foreground && fastActive && personNear())) return;
+          masksAhead.put(job.time, { ...mask, mediaTime: job.time });
+          const { image, ...own } = mask;
+          picturesAhead = [...picturesAhead.slice(-63), { time: job.time, image, mask: own }];
+          videoYuz?.iste(mask.image, YUZ_GUCU, yuzOtomatik, job.time);
+          if (person) personSeen();
+        }, err => { if (!iptal && worker === fastWorker) stopFastMask(err); });
+      };
+      if (lookahead) onNextPicture(lookahead.copy, streamMask);
+      lookahead?.whenVerified(() => { if (!iptal) engineRef.current!.followPicture(time => lookahead.picture(time)); });
+      lookahead?.onFrame(() => {
+        if (iptal || video.paused) return;
+        const due = depthsAhead.take(lastDepth?.mediaTime ?? null);
+        if (!due) return;
+        if (lastDepth && due.mediaTime < lastDepth.mediaTime) lastDepth = null; // the clip restarted
+        presentDepth(due);
+      });
       const depthFilter = createDepthFilter();
+      const presentDepth = (d: LiveDepthResult) => {
+        if (d.interpolated) {
+          lastDepth = d;
+          applyDepth(d);
+          flowCount++;
+          videoStats.interpolatedApplied++;
+          return;
+        }
+        if (!devraldi) {
+          devraldi = true;
+          stopLuminanceLoop();
+          say('canlı derinlik: model devraldı (' + d.depthModel + ')');
+        }
+        ensureFastWorker();
+        syncMaskRequest();
+        const fast = fastWorker && !segmentKapaliRef.current ? fastFor(d.colorFrame) : null;
+        if (fastWorker && d.colorFrame && fastSent.has(d.colorFrame) && !segmentKapaliRef.current && !fast) videoStats.fastMaskMisses++;
+        if (fast) {
+          fastResults = fastResults.slice(fastResults.indexOf(fast) + 1);
+          fastSettled = true;
+          const { startAt, mask: m, coverage } = fast;
+          const person = isPerson(coverage);
+          if (person) personSeen();
+          fastActive = person || (fastActive && personNear());
+          if (!fastActive) {
+            engineRef.current?.setVideoLiveMask(null);
+            // Ahead of the screen nothing else ends the tracking of someone who left.
+            if (d.ahead) displayAnchor = null;
+          }
+          if (person) {
+            // Drops an IS-Net job in flight: its older frame must not replace this one.
+            maskRevision++;
+            const job = fast.job ?? logMaskJob({ reason: 'hizli', startAt, mediaTime: d.mediaTime, doneAt: fast.doneAt,
+              appliedAt: null, coverage, separation: null, dropped: false });
+            videoMask = { data: m.data, captured: m.data, width: m.width, height: m.height, mediaTime: d.mediaTime,
+              colorFrame: fast.frame, job, fast: true };
+            maskLost = false;
+            if (!segmentRef.current) {
+              updateSegment(true);
+              requestedRevision = segmentRevisionRef.current;
+              engineRef.current?.setObjectSeparation(true);
+            }
+            job.separation = segmentRef.current;
+          } else if (!fastActive && videoMask?.fast) {
+            videoMask = null; // no person in this frame: the IS-Net path starts from its first mask
+          }
+        }
+        const mask = segmentRef.current ? videoMask : null;
+        if (mask && mask.colorFrame !== d.colorFrame && d.colorFrame) {
+          // Align the mask to THIS depth frame's own picture: where did the masked pixels of the
+          // mask's capture frame move to? Measured from the capture frame every time, so no drift.
+          const captured = { data: mask.captured, width: mask.width, height: mask.height };
+          const shift = estimateMaskShift(captured, mask.colorFrame, d.colorFrame);
+          maskLost = !shift || shift.lost;
+          // Keep object identity: replacing it would invalidate an in-flight depth inference.
+          if (shift && !shift.lost) mask.data = shiftLiveMask(captured, shift);
+        }
+        // First mask, retry after a rejected one, the cost-bounded refresh (also while separation
+        // is off, so a later larger mask can switch it on) and the tracker's "lost": maskeKarari.ts.
+        const istek = videoMaskeIstegi({ maskeVar: !!videoMask, kullaniciKapatti: segmentKapaliRef.current,
+          duraklatildi: video.paused, hazirMaskeVar: !!pausedPreparedMask(d.mediaTime),
+          ayirmaAcik: segmentRef.current, gecenMs: performance.now() - lastMaskAttempt,
+          izKayip: maskLost, sonIsMs: lastJobMs });
+        if (istek && !fastActive && !isNetWaits()) captureMask(istek);
+        else if (videoMask) videoStats.maskGate.interval++;
+        // Let the Worker align the new model anchor before replacing a masked flow frame.
+        const awaitingMask = !d.ahead && segmentRef.current && lastDepth?.flowMask && !d.flowMask
+          && !video.paused && d.mediaTime - lastDepth.mediaTime < 0.5;
+        // Someone separated a moment ago whose mask cannot be placed on this one picture: the geometry before it
+        // stays. Shown without a mask, the whole scene lit up for half a second and went dark again.
+        const maskGap = segmentRef.current && maskLost && !video.paused && personNear()
+          && !!videoMask && videoMask.colorFrame !== d.colorFrame;
+        if (!awaitingMask && !maskGap && shouldPresentLiveDepth(d.mediaTime, lastDepth?.mediaTime ?? -Infinity)) {
+          lastDepth = d;
+          applyDepth(d);
+        }
+        sayac++;
+        if (video.currentTime >= d.mediaTime) {
+          ageSamples.push((video.currentTime - d.mediaTime) * 1000);
+        }
+        flowCoverageTotal += d.flowCoverage ?? 0;
+        const simdi = performance.now();
+        if (simdi - sonLog > 3000) {
+          const elapsed = (simdi - sonLog) / 1000;
+          if (!preparedVideoUsableRef.current) setLiveRates({ model: sayac / elapsed, flow: flowCount / elapsed });
+          say(`canlı derinlik · ${(sayac / ((simdi - sonLog) / 1000)).toFixed(1)} Hz · ${d.width}x${d.height} · kare yaşı p50/p95 ${Math.round(percentile(ageSamples, 0.5))}/${Math.round(percentile(ageSamples, 0.95))} ms · akış kapsaması ${Math.round(100 * flowCoverageTotal / Math.max(1, sayac))}% · eski kare atlandı ${staleDrops}`);
+          sayac = 0;
+          flowCount = 0;
+          ageSamples.length = 0;
+          flowCoverageTotal = 0;
+          staleDrops = 0;
+          sonLog = simdi;
+        }
+      };
       const stopDriver = startLiveDepth(
         video,
         (d) => {
-          if (!devraldi) {
-            devraldi = true;
-            stopLuminanceLoop();
-            say('canlı derinlik: model devraldı (depth-anything-v2-small · fp16)');
-          }
-          ensureFastWorker();
-          syncMaskRequest();
-          const fast = fastWorker && d.colorFrame && !segmentKapaliRef.current && fastReady?.frame === d.colorFrame ? fastReady : null;
-          if (fastWorker && d.colorFrame === fastSentFrame && !segmentKapaliRef.current && !fast) videoStats.fastMaskMisses++;
-          if (fast) {
-            fastReady = null;
-            fastSettled = true;
-            const { startAt, mask: m, coverage } = fast;
-            fastActive = hizliMaskeKullan(coverage, fastActive);
-            if (!fastActive) engineRef.current?.setVideoLiveMask(null);
-            if (fastActive) {
-              // Drops an IS-Net job in flight: its older frame must not replace this one.
-              maskRevision++;
-              const job = fast.job ?? logMaskJob({ reason: 'hizli', startAt, mediaTime: d.mediaTime, doneAt: fast.doneAt,
-                appliedAt: null, coverage, separation: null, dropped: false });
-              videoMask = { data: m.data, captured: m.data, width: m.width, height: m.height, mediaTime: d.mediaTime,
-                colorFrame: fast.frame, job, fast: true };
-              maskLost = false;
-              if (!segmentRef.current) {
-                updateSegment(true);
-                requestedRevision = segmentRevisionRef.current;
-                engineRef.current?.setObjectSeparation(true);
-              }
-              job.separation = segmentRef.current;
-            } else if (videoMask?.fast) {
-              videoMask = null; // no person in this frame: the IS-Net path starts from its first mask
+          if (!d.ahead || !lookahead) { presentDepth(d); return; }
+          const arrivedAt = performance.now();
+          facesAhead.set(d, faceAt(d.mediaTime, d));
+          depthsAhead.put(d.mediaTime, d); // due before its surface is ready: Engine computes it then
+          const epoch = aheadEpoch;
+          const prepare = async (frame: LiveDepthResult, mask: PersonMask | null) => {
+            const input = engineRef.current!.videoSurfaceInput(frame.data, frame.width, frame.height, mask, !!frame.colorFrame, frame.flowConfidence, facesAhead.get(frame)!.relief);
+            let spare: number | undefined;
+            const prepared = input && await surfaces?.prepare(input, () => {
+              const state = surfaceState ?? engineRef.current!.videoSurfaceState;
+              spare = state.window?.spare;
+              return state;
+            });
+            if (!prepared || iptal || epoch !== aheadEpoch) return;
+            // How long the window has been too large is counted in depth frames.
+            const { window } = prepared.surface.state;
+            surfaceState = frame.interpolated && window ? { ...prepared.surface.state, window: { ...window, spare } } : prepared.surface.state;
+            surfacesAhead.set(frame, prepared);
+          };
+          // The mask of this very picture comes from its own Worker and may be a moment behind.
+          void Promise.resolve(fastPending.get(d.colorFrame!)).then(async () => {
+            if (iptal || epoch !== aheadEpoch) return;
+            const separated = segmentRef.current;
+            const mask = separated ? d.flowMask ?? fastFor(d.colorFrame)?.mask ?? null : null;
+            const before = depthAhead, gap = before ? d.mediaTime - before.d.mediaTime : 0;
+            depthAhead = { d, mask };
+            const pictures = before && between && gap > 0 && gap <= BETWEEN_MAX_GAP
+              ? between.fit(picturesAhead.filter(p => p.time > before.d.mediaTime + 0.005 && p.time < d.mediaTime - 0.005 && (!separated || p.mask)),
+                gap * 1000 / video.playbackRate, separated ? 0 : surfaces?.jobMs) : [];
+            picturesAhead = picturesAhead.filter(p => lookahead.ahead(p.time) > lookahead.ahead(d.mediaTime));
+            if (pictures.length) {
+              const key = ({ d, mask }: NonNullable<typeof depthAhead>) => ({ depth: { data: d.data, width: d.width, height: d.height }, image: d.colorFrame!, mask });
+              const maps = await between!.between({ from: key(before!), to: key({ d, mask }), fromTime: before!.d.mediaTime, toTime: d.mediaTime,
+                pictures: separated ? pictures : pictures.map(p => ({ ...p, mask: null })) });
+              if (iptal || epoch !== aheadEpoch) return;
+              maps.forEach((data, i) => {
+                const { time, image } = pictures[i], own = separated ? pictures[i].mask : null;
+                const frame: LiveDepthResult = { ...d, data, mediaTime: time, modelMediaTime: d.mediaTime, colorFrame: image, flowMask: own ?? undefined, interpolated: true };
+                facesAhead.set(frame, faceAt(time, frame));
+                // Shown only with its surface ready: computed in the page it would cost more smoothness than it adds.
+                void prepare(frame, own).then(() => {
+                  if (iptal || epoch !== aheadEpoch || !surfacesAhead.has(frame)) return;
+                  if (lookahead.ahead(time) < 0) videoStats.interpolatedLate++; else depthsAhead.put(time, frame);
+                });
+              });
             }
-          }
-          const mask = segmentRef.current ? videoMask : null;
-          if (mask && mask.colorFrame !== d.colorFrame && d.colorFrame) {
-            // Align the mask to THIS depth frame's own picture: where did the masked pixels of the
-            // mask's capture frame move to? Measured from the capture frame every time, so no drift.
-            const captured = { data: mask.captured, width: mask.width, height: mask.height };
-            const shift = estimateMaskShift(captured, mask.colorFrame, d.colorFrame);
-            maskLost = !shift || shift.lost;
-            // Keep object identity: replacing it would invalidate an in-flight depth inference.
-            if (shift && !shift.lost) mask.data = shiftLiveMask(captured, shift);
-          }
-          // First mask, retry after a rejected one, the cost-bounded refresh (also while separation
-          // is off, so a later larger mask can switch it on) and the tracker's "lost": maskeKarari.ts.
-          const istek = videoMaskeIstegi({ maskeVar: !!videoMask, kullaniciKapatti: segmentKapaliRef.current,
-            duraklatildi: video.paused, hazirMaskeVar: !!pausedPreparedMask(d.mediaTime),
-            ayirmaAcik: segmentRef.current, gecenMs: performance.now() - lastMaskAttempt,
-            izKayip: maskLost, sonIsMs: lastJobMs });
-          if (istek && !fastActive && !isNetWaits()) captureMask(istek);
-          else if (videoMask) videoStats.maskGate.interval++;
-          // Let the Worker align the new model anchor before replacing a masked flow frame.
-          const awaitingMask = segmentRef.current && lastDepth?.flowMask && !d.flowMask
-            && !video.paused && d.mediaTime - lastDepth.mediaTime < 0.5;
-          if (!awaitingMask && shouldPresentLiveDepth(d.mediaTime, lastDepth?.mediaTime ?? -Infinity)) {
-            lastDepth = d;
-            applyDepth(d);
-          }
-          sayac++;
-          if (video.currentTime >= d.mediaTime) {
-            ageSamples.push((video.currentTime - d.mediaTime) * 1000);
-          }
-          flowCoverageTotal += d.flowCoverage ?? 0;
-          const simdi = performance.now();
-          if (simdi - sonLog > 3000) {
-            const elapsed = (simdi - sonLog) / 1000;
-            if (!preparedVideoUsableRef.current) setLiveRates({ model: sayac / elapsed, flow: flowCount / elapsed });
-            say(`canlı derinlik · ${(sayac / ((simdi - sonLog) / 1000)).toFixed(1)} Hz · ${d.width}x${d.height} · kare yaşı p50/p95 ${Math.round(percentile(ageSamples, 0.5))}/${Math.round(percentile(ageSamples, 0.95))} ms · akış kapsaması ${Math.round(100 * flowCoverageTotal / Math.max(1, sayac))}% · eski kare atlandı ${staleDrops}`);
-            sayac = 0;
-            flowCount = 0;
-            ageSamples.length = 0;
-            flowCoverageTotal = 0;
-            staleDrops = 0;
-            sonLog = simdi;
-          }
+            await prepare(d, mask);
+            // The first picture after the depth frame before this one has waited for all of it.
+            if (!iptal) lookahead.latency(d.inferenceMs + performance.now() - arrivedAt + (pictures.length ? gap * 1000 : 0));
+          });
         },
         {
+          // Off unless asked for: every V2/Tiny switch moved still parts by 2-10 % of the depth range (V2
+          // alone 0.2-0.4 %), and V2 Small alone was closer on all five test clips (docs/benchmarks/video-latency.md).
+          adaptiveVideo: label === 'video' && new URLSearchParams(location.search).get('adaptiveVideo') === '1',
           filter: depthFilter.run,
+          overlap: label === 'video',
+          capture: lookahead ? () => lookahead.source() : undefined,
           girdiAl: () => canliGirdiBoyutu(liveQualityRef.current, video.paused),
           shouldInfer: () => {
             // A paused frame respects the selected quality, as in the reference build.
@@ -1511,9 +1764,12 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           // V2 only while the offline cache is still being built (F11).
           forceV2: () => videoPreparingRef.current || video.paused,
           // Referans yol: maske oynarken de son işlemeye (kırpma + stretch + sobel) girer.
-          maskeAl: () => segmentRef.current ? (videoMask ?? pausedPreparedMask(video.currentTime)) : null,
-          maskForFrame: frame => segmentRef.current && !segmentKapaliRef.current &&
-            fastReady?.frame === frame && fastReady.job ? fastReady.mask : null,
+          // Ahead of the picture on screen, the subject is where the newest mask of the copy says.
+          maskeAl: () => segmentRef.current ? ((lookahead?.running && masksAhead.newest()) || videoMask || pausedPreparedMask(video.currentTime)) : null,
+          maskForFrame: frame => {
+            const fast = segmentRef.current && !segmentKapaliRef.current ? fastFor(frame) : null;
+            return fast?.job ? fast.mask : null;
+          },
           flowMaskAl: () => segmentRef.current ? videoMask : null,
           onInterpolatedDepth: (d) => {
             if (iptal || !isCurrent() || videoRef.current !== video) return;
@@ -1527,6 +1783,12 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           // The driver keeps looped masks; only a user seek shows a different subject.
           onDiscontinuity: (reason) => {
             lastDepth = null;
+            masksAhead.clear();
+            depthsAhead.clear();
+            surfaceState = null;
+            aheadEpoch++;
+            depthAhead = null;
+            picturesAhead = [];
             videoYuz?.sifirla();
             // Flaş/hızlı pan kesme sanılabilir; maske yeniden yakalama (saniyelerce
             // GPU) kesme kaynaklıysa 10 sn'de en fazla bir kez (F13).
@@ -1534,8 +1796,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             displayAnchor = null;
             overlayTime = -Infinity;
             lastDisplayRequest = -Infinity;
-            displayCostMs = 24;
-            fastReady = null;
+            waitingDisplay = null;
+            fastResults = [];
             fastEpoch++;
             engineRef.current?.setVideoLiveMask(null);
             preparedMask = null;
@@ -1545,6 +1807,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               maskLost = true;
             }
             if (reason === 'scene-cut' && !cutTooSoon) lastCutMaskReset = performance.now();
+            if (reason !== 'loop') personAt = -Infinity;
             if (reason !== 'loop' && !cutTooSoon) {
               maskRevision++;
               videoMask = null;
@@ -1560,32 +1823,46 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           // The Worker segments the depth frame's colour frame while the GPU runs the depth model on it
           // (docs/benchmarks/video-fast-mask.md). A replaced frame resolves null.
           onColorFrame: (frame, mediaTime) => {
-            if (yuzIzgara) videoYuz?.iste(frame, yuzIzgara[0], yuzIzgara[1], YUZ_GUCU, yuzOtomatik);
+            videoYuz?.iste(frame, YUZ_GUCU, yuzOtomatik, mediaTime);
             const worker = fastWorker;
             if (!worker || segmentKapaliRef.current) return;
             const startAt = performance.now();
             const epoch = fastEpoch;
-            fastSentFrame = frame;
-            worker.segment(frame).then((mask) => {
+            fastSent.add(frame);
+            const streamed = streamJobs.find(job => Math.abs(job.time - mediaTime) < 1e-3)?.mask;
+            const work = (streamed ?? worker.segment(frame)).then((mask) => {
               if (iptal || !mask || fastWorker !== worker) return;
-              if (epoch !== fastEpoch || segmentKapaliRef.current ||
-                  (displayAnchor && mediaTime < displayAnchor.mediaTime)) return;
+              if (epoch !== fastEpoch || segmentKapaliRef.current) return;
               const doneAt = performance.now();
               let foreground = 0;
               for (let i = 0; i < mask.data.length; i++) if (mask.data[i] >= 0.5) foreground++;
               const coverage = foreground / mask.data.length;
-              const job = hizliMaskeKullan(coverage, fastActive)
+              const job = isPerson(coverage)
                 ? logMaskJob({ reason: 'hizli', startAt, mediaTime, doneAt, appliedAt: null, coverage, separation: segmentRef.current, dropped: false })
                 : null;
-              fastReady = { frame, startAt, doneAt, mask, coverage, job };
+              if (job) personSeen(); // someone coming back starts the mask stream before they are on screen
+              fastResults = [...fastResults.slice(lookahead ? -15 : -2), { frame, startAt, doneAt, mask, coverage, job }];
+              // A picture that is not on screen yet: presentDepth uses its mask when it is.
+              if (lookahead && lookahead.ahead(mediaTime) > 0.03) {
+                if (job && !streamed && segmentRef.current) masksAhead.put(mediaTime, { ...mask, mediaTime });
+                return;
+              }
               // The Worker captured an earlier frame. Only the presentation
               // callback may publish it, after measuring current motion.
-              displayAnchor = job && segmentRef.current ? { ...mask, colorFrame: frame, mediaTime, job } : null;
+              if (job && displayAnchor?.data === mask.data) {
+                // The display already asked for this very picture and shows its mask.
+                job.appliedAt = doneAt;
+                displayAnchor = { ...displayAnchor, job };
+              } else if (!displayAnchor || !after(displayAnchor.mediaTime, { mediaTime })) {
+                displayAnchor = job && segmentRef.current ? { ...mask, colorFrame: frame, mediaTime, job } : null;
+              }
               if (!job && videoMask?.fast && mediaTime >= videoMask.mediaTime) {
                 videoMask = null;
                 engineRef.current?.setVideoLiveMask(null);
               }
             }, (err) => { if (!iptal && fastWorker === worker) stopFastMask(err); });
+            fastPending.set(frame, work);
+            void work.then(runWaitingDisplay);
           },
           onError: (err, ardisik) =>
             say(`canlı derinlik hatası (${ardisik}/3): ${err instanceof Error ? err.message : String(err)}`),
@@ -1595,6 +1872,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             say('canlı derinlik: ardışık 3 hata; parlaklık vekiline dönüldü');
             depthFilter.stop();
             stopTracking();
+            stopLookahead();
             engineRef.current?.clearVideoFrameColor();
             liveDepthStopRef.current = null;
             if (videoRef.current === video) startLuminanceLoop(video, label);
@@ -1608,6 +1886,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         stopTracking();
         stopDriver();
         depthFilter.stop();
+        stopLookahead();
       };
     });
   }
@@ -2019,7 +2298,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         segmentKapaliRef.current = true;
         engineRef.current!.setObjectSeparation(false);
         engineRef.current!.setVideoSource(video);
-        say(`video yüklendi · ${file.name} · model gelene kadar geçici parlaklık önizlemesi · nesne ayırma kapalı (butonla açılır)`);
+        say(`video yüklendi · ${file.name} · model gelene kadar düz görüntü · nesne ayırma kapalı (butonla açılır)`);
         startVideoDepth(video, 'video');
         startVideoPreparationByPolicy(file, video, videoProcessing);
       } else {
@@ -2150,6 +2429,23 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   }, [sunum, engine, videoDosya, cameraOn, egitimDosya]);
 
   // Long-running controls call the latest mode handler through this ref.
+  /**
+   * MOD KAPAKLARI. Kapaklar kaynağa bağlı saklanır (presetOnizleme), o yüzden
+   * kaynak değişiminde buradan tazelenir; yoksa yeni sahnede eski karelerin
+   * durduğu görünür.
+   */
+  const [modKapaklar, setModKapaklar] = useState<Record<string, string>>(() => modKapaklariOku());
+  const [kapakUretiliyor, setKapakUretiliyor] = useState<string | null>(null);
+  useEffect(() => kaynakDinle(() => setModKapaklar(modKapaklariOku())), []);
+
+  /**
+   * Kullanıcı kendi görüntüsünü verdi mi? Açılıştaki sentetik sahne sayılmaz.
+   * Üç yeri birden belirler: kaynak ve çıktı kapılarının komut gücü, ve
+   * gömülü mod/preset kapaklarının geçerliliği (o kareler yalnız açılış
+   * sahnesini temsil eder).
+   */
+  const kendiKaynagiVar = !!videoDosya || cameraOn || !!egitimDosya || !!photoPreview;
+
   const changeModeRef = useRef<(m: RenderMode) => void>(() => {});
 
   function changeMode(next: RenderMode) {
@@ -2165,6 +2461,15 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     engine.setPointsMaterial(materials[next]);
     engine.selectRenderMode(next);
     modKaliteUygula(next);
+    /* Girilen modun kapağı kendiliğinden oluşur — preset kütüphanesindeki
+       kural. Bir kare beklenir: malzeme yeniden kurulurken alınan görüntü
+       bir önceki modu gösterir. */
+    window.setTimeout(() => {
+      const e = engineRef.current;
+      if (!e) return;
+      const yeni = modKapakCek(next, e.renderer.domElement, () => e.renderFrame());
+      if (yeni) setModKapaklar(yeni);
+    }, 140);
     // Reuse the accepted frame so paused video can build the newly selected representation.
     if (videoRef.current) videoDepthRefreshRef.current?.();
     setMode(next);
@@ -2241,6 +2546,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   const kutuphanePaneli = engine && (
     <div style={{ display: kutuphaneAcik ? 'contents' : 'none' }}>
     <KutuphanePaneli
+      /* Gömülü preset kapakları yalnız açılışın sentetik sahnesinde —
+         mod kapaklarıyla aynı koşul (kendiKaynagiVar'ın tersi). */
+      gomuluKapakKullan={!kendiKaynagiVar}
       targets={panelHedefleri()}
       desktop={tamEkran}
       onApplied={refreshPanel}
@@ -2287,113 +2595,23 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     </div>
   );
 
-  const advancedTools = !sunum && engine && (
-        <details name={tamEkran ? 'desktop-scene-tools' : undefined} className={tamEkran ? 'scene-hud-advanced' : undefined} style={{ ...yuzey(1), padding: tamEkran ? '4px 8px' : bosluk.m, maxWidth: tamEkran ? desktopControlsWidth : 'min(960px, 100%)', boxSizing: 'border-box', width: tamEkran ? 'fit-content' : '100%', ...(tamEkran ? { alignSelf: 'flex-start', pointerEvents: 'auto' } as const : null) }}>
-          <summary style={{ cursor: 'pointer', color: renk.metinSolgun, fontFamily: MONO, fontSize: 12 }}>
-            ileri araçlar
-          </summary>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
-      {!sunum && engine && <NodeGraphEditor engine={engine} graphTick={graphTick} onRenderModeChange={changeMode} onParamsApplied={refreshPanel} />}
-      {/* GÜN 6-7 (render şeridi): capture akışı + metrik paneli. İkisi de
-          kendi durumunu tutar; Engine'e yalnızca imzalı API'den yazarlar
-          (setGaussians / setPoseTrack / setSelectedKeyframe). */}
-      {!sunum && engine && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div style={{ minWidth: 260, flex: '1 1 260px' }}>
-            <CapturePanel
-              engine={engine}
-              setMode={changeMode}
-              onLog={say}
-              disabled={!!egitimDosya}
-              onRunningChange={setCaptureRunning}
-            />
-          </div>
-          <div style={{ minWidth: 260, flex: '1 1 260px' }}>
-            <MetricsPanel />
-          </div>
-        </div>
-      )}
-      {!sunum && engine && <PresetControls engine={engine} say={say} onGraphChanged={() => { setGraphTick((t) => t + 1); refreshPanel(); }} />}
-      {!sunum && engine && <ForceControls engine={engine} />}
-      {!sunum && (
-        <pre style={{
-          margin: 0, color: renk.metinSolgun, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
-          maxWidth: 'min(960px, 100%)', boxSizing: 'border-box', width: '100%',
-          fontFamily: MONO, fontSize: 11, lineHeight: 1.6, maxHeight: 180, overflowY: 'auto',
-          ...yuzey(1), padding: bosluk.m,
-        }}>{log.join('\n')}</pre>
-      )}
-          </div>
-        </details>
-      );
-
-  return (
-    <div
-      style={{
-        // Z3: masaüstünde sağdaki SABİT panel (220 px) içeriği örtüyordu;
-        // kadraj payı bırakılır. Dar ekranda panel akışa girdiği için pay
-        // gerekmez ve kenar boşluğu küçülür (351 px'lik sahneye yer açar).
-        padding: dar ? 12 : 16,
-        display: 'grid',
-        /**
-         * Kök akış tek sütun: üst bar, çalışma alanı, transport, sonra ALT
-         * bölüm (graf/capture/metrik/log) — alt bölüm olduğu gibi kalır.
-         *
-         * ÜÇ SÜTUN yalnız ÇALIŞMA ALANINDA (aşağıdaki iç grid).
-         */
-        gridTemplateColumns: 'minmax(0, 1fr)',
-        alignContent: 'start',
-        gap: dar ? 10 : 12,
-        justifyItems: 'stretch',
-        boxSizing: 'border-box',
-        width: '100%',
-        maxWidth: '100%',
-        fontFamily: SANS,
-        color: renk.metin,
-        // Camın altında görünecek derinlik: düz siyah yerine hafif renk geçişi
-        // (glassmorphism arkasında desen yoksa cam "gri sis" gibi durur).
-        minHeight: '100vh',
-        // TEK EKSEN: siyahtan koyu maviye. Mor gradyan kalktı (istenen palet
-        // siyah/gri/koyu mavi; ayrıca o gradyan "yapay arayüz" imzasıydı).
-        background: `linear-gradient(180deg, #0d1018 0%, ${renk.zemin} 420px)`,
-        // Tam ekran: kök pencereyi kaplar, kaydırma yok. Sahne arkada
-        // (z-index -1), düzen tek sütun akışı kalır ama boş alanlar
-        // pointer-events: none — sahne sürüklemesi panellerin arasından geçer.
-        ...(tamEkran ? {
-          position: 'fixed', inset: 0, overflow: 'hidden', padding: 8, gap: 4,
-          display: 'flex', flexDirection: 'column', minHeight: 0,
-          background: '#000', pointerEvents: 'none',
-        } as const : null),
-      }}
-    >
-      {/* `font` kısayolu + `fontSize` birlikte kullanılınca React her
-          yeniden çizimde uyarı basıyordu (konsolda onlarca satır). */}
-      {/* ÜST ŞERİT — referans arayüzdeki durum barı: kimlik + sürüm solda,
-          canlı durum (mod · kaynak · fps) sağda. Sürüm `package.json`'dan
-          gelir (elle güncellenmez). */}
-      <header className={tamEkran ? 'scene-hud-heading' : undefined} style={ustSerit(dar, tamEkran)}>
-        <span style={{ fontSize: tamEkran ? 13 : 15, fontWeight: 600, letterSpacing: 0.2 }}>spatial-canvas</span>
-        <span style={{ fontFamily: MONO, fontSize: 10, color: renk.metinSilik, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}>
-          v{__APP_VERSION__}
-        </span>
-        <span style={toolDivider} />
-        <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: renk.metinSolgun }}>
-          <span style={led(true, renk.vurgu)} />
-          {mode}
-        </span>
-        <span style={{ fontSize: 11, color: renk.metinSilik }}>
-          {cameraOn ? 'kamera' : videoDosya ? 'video' : 'fotoğraf'}
-        </span>
-        <span style={{ marginLeft: 'auto', fontFamily: MONO, fontSize: 11, color: fps >= 30 ? renk.iyi : renk.uyari }}>
-          {fps} fps
-        </span>
-      </header>
-
-      {/* Z2 — sessiz bozulma yerine sebep: WebGPU/canlı derinlik/tespit
-          kapalıysa üstte tek şerit. Her şey çalışıyorsa hiç çizilmez. */}
-      <div style={{ display: 'contents', pointerEvents: 'auto' }}><YetenekUyarisi say={say} /></div>
-
-      <div className={tamEkran && !sunum ? 'scene-hud' : undefined} style={{ display: 'flex', gap: tamEkran ? 4 : 8, alignItems: 'center', flexWrap: 'wrap', ...(tamEkran ? { alignSelf: 'flex-start', maxWidth: desktopControlsWidth, pointerEvents: 'auto' } as const : null) }}>
+  /**
+   * KAYNAK KAPISI — fotoğraf · video · kamera · video→3B · 3B eğit.
+   *
+   * Bu beş düğme üst barda yan yana duruyordu. Hoca geri bildirimi
+   * (2026-10-23): "ne yapacağını bilemedi", "kontrolün çokluğu boğdu".
+   * Ölçüldü: ilk ekranda 54 görünür kontrol, kuralın (tasarim-kurallari.md,
+   * ≤12) dört katı. Hiçbiri KALDIRILMADI — hepsi tek kapının arkasında,
+   * şeridin sol ucunda, sahneye girişin olduğu yerde duruyor.
+   */
+  const kaynakKapisi = (
+    <details name={tamEkran ? 'desktop-scene-source' : undefined} className="scene-footer-source">
+      {/* Ekranda aynı anda TEK tam güçte komut olur. Açılışta sahne
+          sentetik — kullanıcı daha kendi görüntüsünü vermedi — ve ilk
+          hamle budur, o yüzden tam güçte. Kendi kaynağı gelince güç
+          "Dışa aktar"a geçer ve bu kapı sakin çerçeveye düşer. */}
+      <summary style={komut(kendiKaynagiVar ? 'sakin' : 'tam')}>＋ Kaynak</summary>
+      <div className="scene-footer-source-panel">
         {/* KAYNAK */}
         <button
           style={toolButton}
@@ -2477,6 +2695,74 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         >
           3D eğit
         </button>}
+      </div>
+    </details>
+  );
+
+  const advancedTools = !sunum && engine && (
+        <details name={tamEkran ? 'desktop-scene-tools' : undefined} className={tamEkran ? 'scene-hud-advanced' : undefined} style={{ ...yuzey(1), padding: tamEkran ? '4px 8px' : bosluk.m, maxWidth: tamEkran ? desktopControlsWidth : 'min(960px, 100%)', boxSizing: 'border-box', width: tamEkran ? 'fit-content' : '100%', ...(tamEkran ? { alignSelf: 'flex-start', pointerEvents: 'auto' } as const : null) }}>
+          <summary style={{ cursor: 'pointer', color: renk.metinSolgun, fontFamily: MONO, fontSize: 12, minHeight: 32, display: 'flex', alignItems: 'center' }}>
+            ileri araçlar
+          </summary>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
+            {/* Raf ve görü denetimleri üst bardan buraya taşındı:
+                presetler · efektler · nesne ayırma · tracker · maske ·
+                sahne ayarları. Hiçbiri kaldırılmadı. */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            {/* SAHNE ARAÇLARI dar ekranda buraya taşınır: mod şeridi
+                telefonda zaten yatay kayıyor, araya üç kumanda daha
+                girince hangisinin mod hangisinin ayar olduğu okunmuyor. */}
+            {dar && engine && (
+              <SahneAraclari
+                engine={engine}
+                sunum={sunum}
+                onReset={() => { say('sıfırlandı: efektler, look ve kamera başlangıç değerlerinde (görsel korundu)'); refreshPanel(); }}
+              />
+            )}
+            {/* MOD KAPAKLARINI ÜRET. Altı modu gezip kare alır; sahne
+                geziyormuş gibi göründüğü için açılışta kendiliğinden
+                ÇALIŞMAZ (açılış sahnesinin kareleri zaten gömülü).
+                Kendi görselini yükleyen kullanıcı şeridi tek tıkla
+                kendi sahnesiyle doldurabilsin diye burada. */}
+            <button
+              type="button"
+              style={temaDugme(false)}
+              disabled={!engine || kapakUretiliyor !== null || busy}
+              title="altı modu sırayla gezip şeritteki kareleri bu sahneden üretir, sonra bu moda döner"
+              onClick={() => {
+                const e = engineRef.current;
+                if (!e) return;
+                void modKapaklariUret({
+                  modlar: ['points', 'ascii', 'neon', 'solid', 'splat', 'crystal'],
+                  aktif: mode,
+                  uygula: (m) => changeModeRef.current(m as RenderMode),
+                  canvas: e.renderer.domElement,
+                  renderFrame: () => e.renderFrame(),
+                  her: (m) => setKapakUretiliyor(m),
+                }).then((n) => {
+                  setKapakUretiliyor(null);
+                  setModKapaklar(modKapaklariOku());
+                  say(`${n} mod kapağı bu sahneden üretildi`);
+                });
+              }}
+            >
+              {kapakUretiliyor ? `kapak üretiliyor · ${kapakUretiliyor}` : '⟳ mod kapaklarını üret'}
+            </button>
+            <button
+              type="button"
+              style={{ ...temaDugme(temizlemeAcik), opacity: engine.splatAvailable ? 1 : 0.45 }}
+              disabled={!engine.splatAvailable || !!egitimDosya}
+              aria-pressed={temizlemeAcik}
+              title={engine.splatAvailable
+                ? 'boşlukta kalan parçacıkları elle seçip sil (geri alınabilir)'
+                : 'splat sahnesi yok; önce splat modu ya da füzyon gerekiyor'}
+              onClick={() => setTemizlemeAcik((v) => !v)}
+            >
+              {/* ⌫ (backspace) KALDIRILDI: 11 px'te okunmuyor, kullanıcı onu
+                  "fırça" sandı ve düğmenin neyi temizlediği anlaşılmadı.
+                  Etiket artık NESNEYİ söylüyor; glif tahmine bırakmıyor. */}
+              artıkları temizle
+            </button>
         <button
           style={toggleButton(kutuphaneAcik, '#357')}
           aria-pressed={kutuphaneAcik}
@@ -2491,9 +2777,162 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         >
           efektler
         </button>
-        {tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
-          sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
-        </span>}
+        {!sunum && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
+              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
+              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
+            </button>
+            <button
+              style={toggleButton(trackerOn, '#357')}
+              aria-pressed={trackerOn}
+              disabled={busy}
+              onClick={() => setTrackerOn((on) => !on)}
+              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
+            >
+              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
+            </button>
+          </div>
+        )}
+        {!sunum && (
+          <details open={dar} style={dar ? { display: 'contents' } : undefined}>
+            <summary hidden={dar}>sahne ayarları</summary>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {import.meta.env.DEV && <a href="/bench/points.html" target="_blank" rel="noreferrer"
+              style={{ color: renk.metin, fontSize: 12 }}>nokta sayısı ölçümü</a>}
+            <button style={toggleButton(showMask, '#a53')} aria-pressed={showMask} disabled={busy} onClick={toggleMaskOverlay}>
+              maskeyi göster: {showMask ? 'AÇIK' : 'kapalı'}
+            </button>
+            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={useTextureColor}
+                onChange={(e) => {
+                  const v = e.target.checked;
+                  setUseTextureColor(v);
+                  engineRef.current!.setUseTextureColor(v);
+                }}
+              />
+              orijinal renkler
+            </label>
+            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}
+              title="yüklenen videonun derinliğini arka planda hazırlar (kısa videolar kendiliğinden, uzunlar sorulduktan sonra)">
+              <input type="checkbox" checked={videoProcessing}
+                onChange={(e) => setVideoProcessingSetting(e.target.checked)} />
+              arka planda video işleme
+            </label>
+            </div>
+          </details>
+        )}
+            </div>
+      {!sunum && engine && <NodeGraphEditor engine={engine} graphTick={graphTick} onRenderModeChange={changeMode} onParamsApplied={refreshPanel} />}
+      {/* GÜN 6-7 (render şeridi): capture akışı + metrik paneli. İkisi de
+          kendi durumunu tutar; Engine'e yalnızca imzalı API'den yazarlar
+          (setGaussians / setPoseTrack / setSelectedKeyframe). */}
+      {!sunum && engine && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+          <div style={{ minWidth: 260, flex: '1 1 260px' }}>
+            <CapturePanel
+              engine={engine}
+              setMode={changeMode}
+              onLog={say}
+              disabled={!!egitimDosya}
+              onRunningChange={setCaptureRunning}
+            />
+          </div>
+          <div style={{ minWidth: 260, flex: '1 1 260px' }}>
+            <MetricsPanel />
+          </div>
+        </div>
+      )}
+      {!sunum && engine && <PresetControls engine={engine} say={say} onGraphChanged={() => { setGraphTick((t) => t + 1); refreshPanel(); }} />}
+      {!sunum && engine && <ForceControls engine={engine} />}
+      {!sunum && (
+        <pre style={{
+          margin: 0, color: renk.metinSolgun, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere',
+          maxWidth: 'min(960px, 100%)', boxSizing: 'border-box', width: '100%',
+          fontFamily: MONO, fontSize: 11, lineHeight: 1.6, maxHeight: 180, overflowY: 'auto',
+          ...yuzey(1), padding: bosluk.m,
+        }}>{log.join('\n')}</pre>
+      )}
+          </div>
+        </details>
+      );
+
+  return (
+    <div
+      style={{
+        // Z3: masaüstünde sağdaki SABİT panel (220 px) içeriği örtüyordu;
+        // kadraj payı bırakılır. Dar ekranda panel akışa girdiği için pay
+        // gerekmez ve kenar boşluğu küçülür (351 px'lik sahneye yer açar).
+        padding: dar ? 12 : 16,
+        display: 'grid',
+        /**
+         * Kök akış tek sütun: üst bar, çalışma alanı, transport, sonra ALT
+         * bölüm (graf/capture/metrik/log) — alt bölüm olduğu gibi kalır.
+         *
+         * ÜÇ SÜTUN yalnız ÇALIŞMA ALANINDA (aşağıdaki iç grid).
+         */
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        alignContent: 'start',
+        gap: dar ? 10 : 12,
+        justifyItems: 'stretch',
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '100%',
+        fontFamily: SANS,
+        color: renk.metin,
+        // Camın altında görünecek derinlik: düz siyah yerine hafif renk geçişi
+        // (glassmorphism arkasında desen yoksa cam "gri sis" gibi durur).
+        minHeight: '100vh',
+        // TEK EKSEN: siyahtan koyu maviye. Mor gradyan kalktı (istenen palet
+        // siyah/gri/koyu mavi; ayrıca o gradyan "yapay arayüz" imzasıydı).
+        background: `linear-gradient(180deg, #0d1018 0%, ${renk.zemin} 420px)`,
+        // Tam ekran: kök pencereyi kaplar, kaydırma yok. Sahne arkada
+        // (z-index -1), düzen tek sütun akışı kalır ama boş alanlar
+        // pointer-events: none — sahne sürüklemesi panellerin arasından geçer.
+        ...(tamEkran ? {
+          position: 'fixed', inset: 0, overflow: 'hidden', padding: 8, gap: 4,
+          display: 'flex', flexDirection: 'column', minHeight: 0,
+          background: '#000', pointerEvents: 'none',
+        } as const : null),
+      }}
+    >
+      {/* `font` kısayolu + `fontSize` birlikte kullanılınca React her
+          yeniden çizimde uyarı basıyordu (konsolda onlarca satır). */}
+      {/* ÜST ŞERİT — referans arayüzdeki durum barı: kimlik + sürüm solda,
+          canlı durum (mod · kaynak · fps) sağda. Sürüm `package.json`'dan
+          gelir (elle güncellenmez). */}
+      <header className={tamEkran ? 'scene-hud-heading' : undefined} style={ustSerit(dar, tamEkran)}>
+        {/* KELİME İŞARETİ makine sesinde (tema.ts · makineSesi): ürünün adı
+            okunup karar verilen bir şey değil, ekranın künyesi. Kalın sans
+            olarak duruyordu, yani bir eylemmiş gibi.
+            BÜYÜK HARFE textTransform İLE ÇEVRİLMEZ: sayfanın dili tr, o
+            yüzden tarayıcı "i" harfini "İ" yapıyor ve ad "SPATİAL" diye
+            yazılıyordu. Küçük harf bırakıldı — bir ad, taranan bir etiket
+            değil; aralık ve mono zaten makine sesini veriyor. */}
+          <span style={{ ...makineSesi(tamEkran ? 11 : 12), textTransform: 'none', color: renk.metinSolgun }}>spatial-canvas</span>
+        <span style={{ fontFamily: MONO, fontSize: 10, color: renk.metinSilik, padding: '4px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}>
+          v{__APP_VERSION__}
+        </span>
+        <span style={toolDivider} />
+        <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: renk.metinSolgun }}>
+          <span style={led(true, renk.vurgu)} />
+          {mode}
+        </span>
+        <span style={{ fontSize: 11, color: renk.metinSilik }}>
+          {cameraOn ? 'kamera' : videoDosya ? 'video' : 'fotoğraf'}
+        </span>
+        <span style={{ marginLeft: 'auto', fontFamily: MONO, fontSize: 11, color: fps >= 30 ? renk.iyi : renk.uyari }}>
+          {fps} fps
+        </span>
+      </header>
+
+      {/* Z2 — sessiz bozulma yerine sebep: WebGPU/canlı derinlik/tespit
+          kapalıysa üstte tek şerit. Her şey çalışıyorsa hiç çizilmez. */}
+      <div style={{ display: 'contents', pointerEvents: 'auto' }}><YetenekUyarisi say={say} /></div>
+
+      <div className={tamEkran && !sunum ? 'scene-hud' : undefined} style={{ display: 'flex', gap: tamEkran ? 4 : 8, alignItems: 'center', flexWrap: 'wrap', ...(tamEkran ? { alignSelf: 'flex-start', maxWidth: desktopControlsWidth, pointerEvents: 'auto' } as const : null) }}>
         {playbackVideo && <LiveVideoControls video={playbackVideo} stats={liveStats} onError={say} />}
         {!!videoDosya && videoPreparationAsk && <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
           <span>uzun video ({(videoPreparationAsk.video.duration / 60).toFixed(1)} dk): derinlik arka planda hazırlansın mı? tahmini ~{Math.ceil(videoPreparationAsk.estimate / 60)} dk</span>
@@ -2536,60 +2975,12 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             model {liveRates.model.toFixed(1)} Hz · akış {liveRates.flow.toFixed(1)} Hz
           </span>
         </>}
-        {!sunum && (
-          <div className={tamEkran ? 'scene-vision-controls' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
-              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
-              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
-            </button>
-            <button
-              style={toggleButton(trackerOn, '#357')}
-              aria-pressed={trackerOn}
-              disabled={busy}
-              onClick={() => setTrackerOn((on) => !on)}
-              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
-            >
-              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
-            </button>
-          </div>
-        )}
-        {!sunum && (
-          <details open={dar} className={tamEkran ? 'scene-hud-settings' : undefined} style={dar ? { display: 'contents' } : undefined}>
-            <summary hidden={dar}>sahne ayarları</summary>
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-            {import.meta.env.DEV && <a href="/bench/points.html" target="_blank" rel="noreferrer"
-              style={{ color: renk.metin, fontSize: 12 }}>nokta sayısı ölçümü</a>}
-            <button style={toggleButton(showMask, '#a53')} aria-pressed={showMask} disabled={busy} onClick={toggleMaskOverlay}>
-              maskeyi göster: {showMask ? 'AÇIK' : 'kapalı'}
-            </button>
-            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={useTextureColor}
-                onChange={(e) => {
-                  const v = e.target.checked;
-                  setUseTextureColor(v);
-                  engineRef.current!.setUseTextureColor(v);
-                }}
-              />
-              orijinal renkler
-            </label>
-            <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: '#889', fontSize: 12, cursor: 'pointer' }}
-              title="yüklenen videonun derinliğini arka planda hazırlar (kısa videolar kendiliğinden, uzunlar sorulduktan sonra)">
-              <input type="checkbox" checked={videoProcessing}
-                onChange={(e) => setVideoProcessingSetting(e.target.checked)} />
-              arka planda video işleme
-            </label>
-            </div>
-          </details>
-        )}
         </div>
 
-      {/* İpucu şeridi: eskiden butonların ARASINDAydı ve dar pencerede
-          kırpılıyordu — kendi satırına alındı. */}
-      {!tamEkran && <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk, marginTop: -4 }}>
-        sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet
-      </span>}
+      {/* İPUCU ARTIK BURADA DEĞİL. Hem burada hem transport şeridinde
+          çiziliyordu; üstelik buradaki metin Shift ve hover'dan söz ediyor,
+          ikisi de dokunmatikte yok. Tek kopya TransportSerit'in `ipucu`
+          yuvasında ve ekrana göre sözleri değişiyor. */}
 
       {/* ÇALIŞMA ALANI — üç sütun: canvas · kütüphane (ince) · efektler.
           Göz soldan sağa akar: ne çizildiği → neyle çizileceği → nasıl
@@ -2607,6 +2998,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       <div style={{ display: 'grid', gap: dar ? 10 : 12, minWidth: 0, ...(tamEkran ? { display: 'contents' } : null) }}>
       <div
         ref={containerRef}
+        className={yalnizSahne ? 'yalniz-sahne' : undefined}
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -2636,6 +3028,17 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
            * sorunsuz. 300 px = üst bar + kaynak satırı + ipucu + transport.
            */
           ...(sunum ? { maxHeight: 'calc(100vh - 300px)' } : null),
+          /**
+           * TELEFONDA TABAN YÜKSEKLİK. 16/10 oranı yüksekliği GENİŞLİKTEN
+           * türetiyor: 390 px'lik telefonda tuval 366x229 oluyor, yani 844
+           * px'lik ekranın yalnız %27'si. Kumandaları kapıların arkasına
+           * almak bunu düzeltmiyor — boşalan dikey yer tuvale gitmiyor,
+           * çünkü yükseklik dikey boşluğa değil genişliğe bağlı.
+           * Taban yükseklikle sahne ekranın yarısını alır ve kadraj dikey
+           * cihazda dikey olur; Engine konteyneri okuduğu için kamera oranı
+           * kendiliğinden uyar.
+           */
+          ...(dar ? { minHeight: 'min(52vh, 440px)' } : null),
           background: '#000',
           borderRadius: yaricap.kart,
           // Çerçeve yerine iç gölge: sahne "kutuda" değil, gömülü durur.
@@ -2651,6 +3054,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             position: 'absolute', inset: 0, zIndex: -1, width: '100%', height: '100%',
             aspectRatio: 'auto', maxHeight: 'none', borderRadius: 0, boxShadow: 'none',
             pointerEvents: 'auto',
+          } as const : null),
+          ...(yalnizSahne ? {
+            position: 'fixed', inset: 0, zIndex: 50, width: '100%', height: '100%',
+            aspectRatio: 'auto', maxHeight: 'none', borderRadius: 0, boxShadow: 'none',
           } as const : null),
         }}
       >
@@ -2724,27 +3131,48 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             style={{ position: 'absolute', left: 8, bottom: 8, border: '1px solid #444', background: '#111', pointerEvents: 'none' }}
           />
         )}
+        {yalnizSahne && <TamEkranDugmesi acik onClick={tamEkranGec} />}
       </div>
       {/* TRANSPORT — sahne durumu · mod · çıktı tek şeritte (bkz. TransportSerit). */}
       {engine && (
         <div className={tamEkran ? 'scene-hud' : undefined} style={{ ...(tamEkran ? { gridColumn: '1 / -1', gridRow: 2, minWidth: 0 } : { display: 'contents' }), pointerEvents: tamEkran ? 'none' : 'auto' }}>
         <TransportSerit
           engine={engine}
-          maxWidth={tamEkran ? desktopControlsWidth : undefined}
-          fps={fps}
-          mod={mode}
           modlar={
             <ModeSelector
               engine={engine}
               mode={mode}
               sunum={sunum}
+              dar={dar}
+              araclarAyri={dar}
+              kapaklar={modKapaklar}
+              /* Gömülü kareler YALNIZ açılışın sentetik sahnesinde geçerli:
+                 başka kaynakta o kareler bu sahneyi temsil etmez. */
+              gomuluKapakKullan={!kendiKaynagiVar}
               onChange={changeMode}
               onReset={() => { say('sıfırlandı: efektler, look ve kamera başlangıç değerlerinde (görsel korundu)'); refreshPanel(); }}
             />
           }
           desktop={tamEkran}
-          advancedTools={tamEkran ? advancedTools : undefined}
-          ciktiKatlanir={sunum}
+          tamEkran={!egitimDosya && <TamEkranDugmesi acik={false} onClick={tamEkranGec} />}
+          kaynak={kaynakKapisi}
+          /* DOKUNMATİKTE BAŞKA SÖZLER GEÇERLİ. Masaüstü ipucu Shift ve
+             hover'dan söz ediyor; ikisi de parmakla yok, yani telefonda
+             satırın yarısı yanlış. OrbitControls varsayılanı: tek parmak
+             döndürür, iki parmak yakınlaştırır. */
+          ipucu={
+            <span style={{ color: renk.metinSilik, fontSize: yazi.kucuk }}>
+              {tamEkran
+                ? 'sürükle-bırak · tıkla-döndür · Shift+sürükle = yatır · hover = kuvvet'
+                : 'tek parmak = döndür · iki parmak = yakınlaştır'}
+            </span>
+          }
+          advancedTools={advancedTools}
+          /* Dar ekranda çıktı KATLI açılır: açık hâli PNG · boyut · WebM ·
+             üç süre · PLY · imza · AR = dokuz kumanda, tuvalin altındaki
+             bütün yeri yiyordu (ölçüldü: 390 px'te tuval 844'ün 229'u). */
+          ciktiKatlanir={sunum || dar}
+          ciktiGucu={kendiKaynagiVar ? 'tam' : 'sakin'}
           cikti={
             <>
               <ExportBar engine={engine} say={say} preparing={busy || photoPreview} />
@@ -2752,23 +3180,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                   taşıyan işlemler burada toplanır (PNG · WebM · PLY · AR). */}
               <ArDugmesi engine={engine} sahneVar={!egitimDosya} say={say} />
             </>
-          }
-          araclar={
-            <button
-              type="button"
-              style={{ ...temaDugme(temizlemeAcik), opacity: engine.splatAvailable ? 1 : 0.45 }}
-              disabled={!engine.splatAvailable || !!egitimDosya}
-              aria-pressed={temizlemeAcik}
-              title={engine.splatAvailable
-                ? 'boşlukta kalan parçacıkları elle seçip sil (geri alınabilir)'
-                : 'splat sahnesi yok; önce splat modu ya da füzyon gerekiyor'}
-              onClick={() => setTemizlemeAcik((v) => !v)}
-            >
-              {/* ⌫ (backspace) KALDIRILDI: 11 px'te okunmuyor, kullanıcı onu
-                  "fırça" sandı ve düğmenin neyi temizlediği anlaşılmadı.
-                  Etiket artık NESNEYİ söylüyor; glif tahmine bırakmıyor. */}
-              artıkları temizle
-            </button>
           }
           altSatir={egitimDosya
             ? <EgitimGrafik seri={egitimSeri} hedefIter={egitimHedef} bitti={egitimBitti} />
@@ -2828,7 +3239,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           eval raporu, preset yönetimi, kuvvet kolları, ham log. Sunum
           modunda MOUNT EDİLMEZ (ui/sunumModu.ts · SUNUM_DISI); mount
           edilmediği için kurulum maliyeti de oluşmaz. */}
-      {!tamEkran && advancedTools}
+      {/* `ileri araçlar` dar ekranda da transport şeridinde, `dışa aktar`
+          kapısının yanında. Burada ikinci kez çiziliyordu. */}
     </div>
   );
 }

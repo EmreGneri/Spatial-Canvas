@@ -2,6 +2,8 @@
 // first segment() blocked rendering for seconds when cold, and every depth frame paid the
 // segmentation itself (docs/benchmarks/video-fast-mask.md).
 import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
+import { answerFromKnownPixels } from './knownPixels.ts';
+import { readPicture } from './videoPicture.ts';
 import type { FastMaskModel, PersonMaskRequest, PersonMaskResponse } from './personMask.ts';
 
 let segmenter: ImageSegmenter | null = null;
@@ -22,6 +24,7 @@ async function load(model: FastMaskModel, bytes: ArrayBuffer, wasmBase: string) 
   // selfie on the CPU delegate: warm-up 92 ms against 2.67 s on GPU, 11-15 ms a frame in this Worker
   // (docs/benchmarks/video-fast-mask.md). Multiclass needs the GPU (190 ms a frame on CPU).
   let delegate: 'GPU' | 'CPU' = model === 'selfie' ? 'CPU' : 'GPU';
+  if (delegate === 'CPU') answerFromKnownPixels();
   const loaded = await create(delegate).catch((error) => {
     if (delegate === 'CPU') throw error;
     delegate = 'CPU';
@@ -46,17 +49,21 @@ self.onmessage = async (event: MessageEvent<PersonMaskRequest>) => {
     }
     return;
   }
-  if (!segmenter) { reply({ type: 'error', id: message.id, message: 'segmenter not loaded' }); return; }
+  if (!segmenter) { if (message.type === 'frame') message.frame.close(); reply({ type: 'error', id: message.id, message: 'segmenter not loaded' }); return; }
   try {
     // Borrow MediaPipe's output for this callback. Only the transferable
     // array below needs to outlive it, so skip the result's internal clone.
-    segmenter.segment(new ImageData(new Uint8ClampedArray(message.data), message.width, message.height), result => {
+    const image = message.type === 'frame' ? readPicture(message.frame, message.width, message.height)
+      : new ImageData(new Uint8ClampedArray(message.data), message.width, message.height);
+    segmenter.segment(image, result => {
       const mask = result.confidenceMasks?.[0];
       if (!mask) throw new Error('segmenter returned no confidence mask');
       const data = new Float32Array(mask.getAsFloat32Array());
       // multiclass: channel 0 is background, so person = 1 - background.
       if (invert) for (let i = 0; i < data.length; i++) data[i] = 1 - data[i];
-      reply({ type: 'mask', id: message.id, width: mask.width, height: mask.height, data: data.buffer }, [data.buffer]);
+      const base = { type: 'mask', id: message.id, width: mask.width, height: mask.height, data: data.buffer } as const;
+      // The page never saw the pixels of a streamed picture; the motion between depth frames is read from them.
+      if (message.type === 'frame') reply({ ...base, image }, [data.buffer]); else reply(base, [data.buffer]);
     });
   } catch (error) {
     reply({ type: 'error', id: message.id, message: error instanceof Error ? error.message : String(error) });

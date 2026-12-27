@@ -1,5 +1,16 @@
 [
   {
+    "repo": "Petrouil/Depth-Anything-V2-Tiny-hf-quant",
+    "rev": "b44c929efc71d6c99dc925db844f7db20afc2e4c",
+    "files": [
+      {
+        "file": "dav2s_8layer_int4_matmul_dynamic.onnx",
+        "size": 18153454,
+        "sha256": "c825f44496646506f6a224c62a0d32c510ac5b591cf1580a318b071bf5e54fce"
+      }
+    ]
+  },
+  {
     "repo": "onnx-community/depth-anything-v2-small",
     "rev": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
     "files": [

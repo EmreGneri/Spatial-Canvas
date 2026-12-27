@@ -8,7 +8,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(specifier, context);
 } });
 assert.ok(existsSync(new URL('../src/engine/reconstruction/metricPhotoGeometry.ts', import.meta.url)), 'calibrated photo geometry implementation exists');
-const { cropMetricPhotoGeometry, createFullPhotoProjection, createMetricPhotoProjection, sampleMetricPhotoPositions, buildMetricPhotoShell, updateMetricPhotoSplatGeometry } = await import('../src/engine/reconstruction/metricPhotoGeometry.ts');
+const { cropMetricPhotoGeometry, createFullPhotoProjection, createMetricPhotoProjection, sampleMetricPhotoPositions, buildMetricPhotoShell, subjectDepth, updateMetricPhotoSplatGeometry } = await import('../src/engine/reconstruction/metricPhotoGeometry.ts');
 const { createHomeTexture, createImageColorTexture, fillPositionsFromDepth } = await import('../src/engine/buffers.ts');
 const near = (a,b,e=2e-6) => assert.ok(Math.abs(a-b)<e, `${a} ≈ ${b}`);
 const W=32,H=32, display=new Float32Array(W*H).fill(.8), mask=new Float32Array(W*H).fill(1);
@@ -114,6 +114,19 @@ for(const [key,count] of directedEdges){assert.equal(count,1,'shell edge occurs 
 const tiltedShell=buildMetricPhotoShell(q,16);
 // Linear Z interpolation approximates a perspective plane between measured texels.
 for(let i=0;i<tiltedShell.shell.length;i++)if(tiltedShell.shell[i]){near(tiltedShell.normals[i*3],.4/Math.hypot(.4,1),.002);near(tiltedShell.normals[i*3+2],1/Math.hypot(.4,1),.002);}
+// Live video: a cell across a depth step used to be dropped, a staircase of holes even from the front.
+{
+  const n=64, D=4, step=Float32Array.from({length:n*n},(_,i)=>(i%n)<n*.4+(i/n|0)*.2?.95:.2);
+  const wide=createFullPhotoProjection(step,n,n,2,2,1.5,D);
+  const covered=mesh=>{let area=0,worst=0;for(let i=0;i<mesh.indices.length;i+=3){const t=[...mesh.indices.subarray(i,i+3)];
+    if(!t.every(v=>mesh.shell[v]===1))continue;
+    const [a,b,d]=t.map(v=>{const [x,y,z]=mesh.positions.subarray(v*3,v*3+3);return [x/(1-z/D),y/(1-z/D),z];});
+    area+=((b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]))/2;worst=Math.max(worst,Math.max(a[2],b[2],d[2])-Math.min(a[2],b[2],d[2]));}
+    return {area,worst};};
+  const plain=covered(buildMetricPhotoShell(wide,32));assert.ok(plain.area<5.9,'the step leaves holes without the fill');
+  for(const near_ of [false,true]){const {area,worst}=covered(buildMetricPhotoShell(wide,32,{cameraDistance:D,near:near_}));
+    near(area,6,1e-3);assert.ok(worst<=plain.worst+1e-6,`no curtain between the surfaces: ${worst}`);}
+}
 // CPU buffer integration and explicit-null fallback are real API paths.
 const home=createHomeTexture();fillPositionsFromDepth(home,display,W,H,{foregroundMask:mask,metricProjection:p});
 near(home.image.data[0],at(p,.5/384,.5/384)[0]);
@@ -158,4 +171,13 @@ assert.deepEqual(engine.homeTexture.image.data,uncroppedHome,'disabling crop res
 engine.videoTexture={};engine.camera={fov:60,aspect:1};engine.photoData=null;
 engine.setDepth(display,W,H,mask,W,H);
 assert.equal(engine.metricPhotoGeometry,null,'video clears photo calibration');
+// Separated subject: background and the mask's rim come up to the back of the subject, the subject itself stays.
+{
+  const depth=new Float32Array(100).fill(.1), subject=new Float32Array(100);
+  for(let i=30;i<70;i++){subject[i]=1;depth[i]=i<34?.1:.6+(i-34)/1000;} // 4 of 40 mask pixels lie on the background
+  const raised=subjectDepth(depth,subject);
+  assert.ok(raised.every(d=>d>=.6),'nothing stays behind the subject');
+  assert.ok(raised.slice(42,70).every((d,i)=>d===depth[42+i]),'subject depth unchanged');
+  assert.deepEqual(subjectDepth(depth,new Float32Array(100)),depth,'no subject: depth unchanged');
+}
 console.log('PASS calibrated photo planes, sphere, focal length, scale, crop, invalid pixels, shell alignment, and legacy fallback');

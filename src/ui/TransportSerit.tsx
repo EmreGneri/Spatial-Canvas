@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
+import { bosluk, dugme, komut, led, renk, SANS, yazi } from './tema';
 
 /**
  * TRANSPORT ŞERİDİ — sahnenin altındaki tek kumanda çubuğu.
@@ -9,7 +9,7 @@ import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
  * etkilediği okunmuyordu. Referans arayüzdeki gibi hepsi tek şeritte toplandı
  * ve ROL'e göre ayrıldı:
  *
- *   sol   — sahnenin durumu (oynat/duraklat, fps)
+ *   sol   — kaynak kapısı + sahnenin durumu (oynat/duraklat)
  *   orta  — ne çizildiği (render modu)
  *   sağ   — ne dışarı çıktığı (PNG · WebM · PLY)
  *
@@ -19,25 +19,43 @@ import { bosluk, dugme, led, MONO, renk, SANS, yazi } from './tema';
 export function TransportSerit({
   engine,
   maxWidth,
-  fps,
-  mod,
   modlar,
   cikti,
+  kaynak,
+  ipucu,
   ciktiKatlanir = false,
+  ciktiGucu = 'sakin',
   desktop = false,
   advancedTools,
   araclar,
+  tamEkran,
   altSatir,
 }: {
   engine: { setSuspended: (s: boolean) => void } | null;
   maxWidth?: CSSProperties['maxWidth'];
-  fps: number;
-  /** Aktif render modunun adı — sol blokta durum olarak da görünür. */
-  mod: string;
   /** Orta blok: mod seçici (ModeSelector). */
   modlar: ReactNode;
   /** Sağ blok: çıktı şeridi (ExportBar). */
   cikti: ReactNode;
+  /**
+   * Sol uç: KAYNAK kapısı (＋ Kaynak). Fotoğraf, video, kamera ve 3B eğit
+   * tek düğmenin arkasında.
+   *
+   * NEDEN KAPI: bu beş düğme üst barda yan yana duruyordu ve ilk ekranın
+   * en soğuk köşesini kaplıyordu — hiçbiri sahne yokken anlam taşımıyor,
+   * hepsi aynı ağırlıkta. Kapı arkasında TEK bir giriş noktası kalıyor;
+   * yetenek kaybolmuyor, yalnız ilk bakışta görünmüyor.
+   */
+  kaynak?: ReactNode;
+  /**
+   * Şeridin ÜSTÜNDE, tam genişlikte tek satır yönerge
+   * ("sürükle-bırak · tıkla-döndür …").
+   *
+   * NEDEN BURADA: araç çubuğu kapıların arkasına taşınınca bu satır üst
+   * solda, uyarı bandının altında, hiçbir şeyin yanında asılı kaldı.
+   * Anlattığı şey sahnenin kumandası, o yüzden kumandanın yanına geldi.
+   */
+  ipucu?: ReactNode;
   /**
    * Çıktı bloğunu TEK düğmenin arkasına katlar.
    *
@@ -47,10 +65,21 @@ export function TransportSerit({
    * sayı 8'den 1'e iner, eylem bir tık uzakta kalır.
    */
   ciktiKatlanir?: boolean;
+  /**
+   * ÇIKTI KAPISININ GÜCÜ. Ekranda AYNI ANDA TEK tam güçte komut durur
+   * (tema.ts · komut). Açılışta o komut `＋ Kaynak`: elinde kendi görüntün
+   * yokken dışa aktarmanın sırası gelmemiştir. Kendi görüntün yüklenince
+   * ikisi yer değiştirir — kaynak sakin çerçeveye düşer, çıktı tam güce
+   * çıkar. Bu geçiş olmadan sahne geldiğinde ekranda hiç tam güçte komut
+   * kalmıyordu, yani "şimdi ne yapmalıyım" sorusunun görsel cevabı yoktu.
+   */
+  ciktiGucu?: 'tam' | 'sakin';
   desktop?: boolean;
   advancedTools?: ReactNode;
   /** Sol bloğa eklenen sahne araçları (splat temizleme düğmesi gibi). */
   araclar?: ReactNode;
+  /** Şeridin en sağındaki tam ekran düğmesi (video oynatıcılardaki yeri). */
+  tamEkran?: ReactNode;
   /**
    * Şeridin ALTINA gelen tam genişlikte satır (3D eğitim ilerleme grafiği).
    * Şeridin İÇİNE değil ALTINA: grafik bir kumanda değil, DURUM — kumandaların
@@ -70,8 +99,15 @@ export function TransportSerit({
 
   return (
     <div className={desktop ? 'scene-footer' : undefined} style={desktop ? { fontFamily: SANS, gap: bosluk.s } : serit}>
-      <div className={desktop ? 'scene-footer-controls' : undefined} style={desktop ? { ...serit, maxWidth, gap: bosluk.xs } : { display: 'contents' }}>
+      {ipucu && <div className={desktop ? 'scene-footer-hint' : undefined} style={desktop ? undefined : { flexBasis: '100%', minWidth: 0, paddingLeft: 2 }}>{ipucu}</div>}
+      {/* TEK ŞERİT. `maxWidth` masaüstünde 800 px'e sabitti ve kumandalar
+          821 px'e çıkınca şerit ikiye bölünüyordu: üstte kaynak + duraklat,
+          altta modlar. Yön B tek şerit öngörüyor. Sınır kalkınca blok
+          grid'in kendi 1fr sütununu (1440'ta ~1220 px) kullanıyor; sığmazsa
+          `flexWrap` yine devreye girer, yani dar ekranda davranış aynı. */}
+      <div className={desktop ? 'scene-footer-controls' : undefined} style={desktop ? { ...serit, maxWidth: maxWidth ?? '100%', gap: bosluk.s } : { display: 'contents' }}>
       <div style={blok}>
+        {kaynak}
         <button
           type="button"
           onClick={oynatDurdur}
@@ -81,18 +117,23 @@ export function TransportSerit({
         >
           {durdu ? '▶' : '❚❚'}
         </button>
+        {/* DURUM YALNIZ DURAKLATILMIŞKEN. Mod adı ve fps üst barda zaten
+            yazıyor; şeritte ikinci kez göstermek ~130 px yiyordu ve şeridi
+            1100 px'in altında ikinci satıra düşürüyordu. Duraklatma ise
+            üst barda görünmez, o yüzden burada kalıyor: LED her zaman,
+            etiket yalnız duraklatılmışken. */}
         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <span style={led(!durdu, durdu ? renk.uyari : renk.iyi)} />
-          <span style={{ fontSize: yazi.kucuk, color: renk.metinSolgun }}>
-            {durdu ? 'duraklatıldı' : mod}
-          </span>
-        </span>
-        <span style={{ fontFamily: MONO, fontSize: yazi.kucuk, color: fps >= 30 ? renk.metinSolgun : renk.uyari }}>
-          {durdu ? '—' : `${fps} fps`}
+          {durdu && <span style={{ fontSize: yazi.kucuk, color: renk.metinSolgun }}>duraklatıldı</span>}
         </span>
         {araclar}
       </div>
 
+      {/* `minWidth: 0` DENENDİ VE KALDIRILDI. Flex ona sıfıra kadar küçülme
+          izni veriyordu: mod seçici 47 px'lik bir sütuna çöküp altı düğmeyi
+          alt alta diziyor, şerit 432 px yüksekliğe çıkıyordu (ölçüldü).
+          `1 1 auto` ile blok kendi içeriğinden dar olmaz; sığmazsa şeridin
+          kendi `flexWrap`'i devreye girer ve blok BÜTÜN olarak alt satıra iner. */}
       {/* `minWidth: 0` DENENDİ VE KALDIRILDI. Flex ona sıfıra kadar küçülme
           izni veriyordu: mod seçici 47 px'lik bir sütuna çöküp altı düğmeyi
           alt alta diziyor, şerit 432 px yüksekliğe çıkıyordu (ölçüldü).
@@ -104,26 +145,33 @@ export function TransportSerit({
       {desktop ? (
         <div className="scene-footer-tools">
           <details name="desktop-scene-tools" className="scene-hud-export">
-            <summary>çıktı</summary>
+            <summary style={komut(ciktiGucu)}>dışa aktar</summary>
             <div style={blok}>{cikti}</div>
           </details>
           {advancedTools}
+          {tamEkran}
         </div>
       ) : ciktiKatlanir && !ciktiAcik ? (
         <div style={blok}>
+          {/* Katlı çıktı da KOMUT: masaüstündeki kapıyla aynı sınıf, aynı
+              güç kuralı. Önce sıradan bir düğmeydi, yani dar ekranda
+              ekranda hiç tam güçte komut kalmıyordu. */}
           <button
             type="button"
-            style={dugme(false)}
+            style={komut(ciktiGucu)}
             title="PNG · WebM · PLY · AR"
             aria-expanded={false}
             onClick={() => setCiktiAcik(true)}
           >
-            ↓ çıktı
+            dışa aktar
           </button>
+          {advancedTools}
         </div>
       ) : (
-        <div style={blok}>{cikti}</div>
+        <div style={blok}>{cikti}{advancedTools}</div>
       )}
+
+      {!desktop && tamEkran}
 
       {altSatir && <div className={desktop ? 'scene-footer-progress' : undefined} style={{ flexBasis: '100%', minWidth: 0 }}>{altSatir}</div>}
     </div>

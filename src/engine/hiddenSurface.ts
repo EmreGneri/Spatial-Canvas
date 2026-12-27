@@ -1,0 +1,144 @@
+import * as THREE from 'three';
+import { buildHiddenSurface, hiddenShell, type HiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
+
+/** Splats already cover the front view. This is their lighting on a plain surface behind them. */
+const splatLike = () => new THREE.ShaderMaterial({
+  name: 'hidden-surface',
+  uniforms: {},
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying float vViewDepth;
+    void main() {
+      vUv = uv;
+      vNormalW = normal;
+      vec4 view = modelViewMatrix * vec4(position, 1.0);
+      vViewDepth = -view.z;
+      gl_Position = projectionMatrix * view;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D uHiddenColor;
+    uniform float uBrightness, uLightStrength, uFogDensity;
+    uniform vec3 uLightDir, uFogColor;
+    varying vec2 vUv;
+    varying vec3 vNormalW;
+    varying float vViewDepth;
+    void main() {
+      vec3 col = texture2D(uHiddenColor, vUv).rgb;
+      float diff = max(dot(normalize(vNormalW), normalize(uLightDir)), 0.0);
+      col *= mix(1.0, 0.35 + 0.65 * diff, uLightStrength) * uBrightness;
+      float fog = 1.0 - exp(-uFogDensity * uFogDensity * vViewDepth * vViewDepth);
+      gl_FragColor = vec4(mix(col, uFogColor, fog), 1.0);
+    }
+  `,
+});
+
+const SPLAT_KEYS = ['uBrightness', 'uLightStrength', 'uLightDir', 'uFogDensity', 'uFogColor'];
+const POINT_KEYS = ['uPointSize', 'uSoftness', 'uSizeJitter', 'uPhotoEnergy', 'uViewportHeightPx', 'uDprScale',
+  'uPhotoRayDistance', 'uBrightness'];
+
+/** Behind the point cloud: the summed energy of its additive discs, as in revealSurface.ts. */
+const pointLike = () => new THREE.ShaderMaterial({
+  name: 'hidden-surface-points',
+  uniforms: {},
+  // After the depth pre-pass and the points, so it only reaches pixels they left open.
+  transparent: true, depthWrite: true, blending: THREE.NoBlending,
+  vertexShader: /* glsl */ `
+    uniform float uPointSize, uSoftness, uSizeJitter, uPhotoEnergy, uViewportHeightPx, uDprScale;
+    uniform float uHiddenAspect, uPhotoRayDistance;
+    varying vec2 vUv;
+    varying float vGain;
+    void main() {
+      vUv = uv;
+      float area = 0.785398 * uPointSize * uPointSize * (1.0 + uSizeJitter*uSizeJitter/3.0)
+        * (1.0 - uSoftness + 0.3*uSoftness*uSoftness);
+      float density = 384.0 * uDprScale / max(1.0, projectionMatrix[1][1] * uViewportHeightPx);
+      float ray = 1.0 - position.z / uPhotoRayDistance;
+      vGain = min(area / uHiddenAspect * density*density * uPhotoEnergy / (ray*ray), 9.0);
+      vec4 view = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * view;
+      // The pre-pass stores surfaces a little farther than they are. Yield to them by the same amount.
+      vec4 pushed = projectionMatrix * vec4(view.xy, view.z - 0.1, 1.0);
+      gl_Position.z = pushed.z / pushed.w * gl_Position.w;
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D uHiddenColor;
+    uniform float uBrightness;
+    varying vec2 vUv;
+    varying float vGain;
+    void main() { gl_FragColor = vec4(texture2D(uHiddenColor, vUv).rgb * uBrightness * vGain, 1.0); }
+  `,
+});
+
+export interface HiddenMeshInput extends HiddenSurfaceInput {
+  worldHeight: number; depthRange: number; aspect: number; cameraDistance: number;
+}
+
+/**
+ * The photo's background, continued behind its subject, on the same camera rays as every mode. Solid and
+ * Crystal draw it with their own material, so every slider reaches it.
+ */
+export function createHiddenSurface(input: HiddenMeshInput) {
+  const surface = buildHiddenSurface(input);
+  if (!surface) return null;
+  const { width, height } = surface;
+  const texture = (data: Uint8Array) => {
+    const t = new THREE.DataTexture(data, width, height);
+    t.flipY = true;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.needsUpdate = true;
+    return t;
+  };
+  const rgba = new Uint8Array(width * height * 4).fill(255);
+  for (let i = 0; i < width * height; i++) for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(surface.rgb[i * 3 + c] * 255);
+  const color = texture(rgba), torn = texture(surface.edges);
+  color.colorSpace = THREE.SRGBColorSpace;
+  const shell = hiddenShell(surface, input.worldHeight, input.depthRange, input.aspect, input.cameraDistance);
+  const geometry = new THREE.BufferGeometry();
+  if (shell) {
+    geometry.setAttribute('position', new THREE.BufferAttribute(shell.positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(shell.normals, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(shell.uvs, 2));
+    geometry.setAttribute('aShell', new THREE.BufferAttribute(shell.shell, 1));
+    geometry.setIndex(new THREE.BufferAttribute(shell.indices, 1));
+  }
+  const splats = splatLike(), points = pointLike();
+  const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry, splats);
+  mesh.frustumCulled = false;
+  mesh.visible = false;
+  // The shell material is shared with the photo mesh: lend it this colour for one draw only.
+  let photo: unknown, reveal = 0, detail = 0;
+  const swap = (material: THREE.Material, image: unknown, weight: number, photoDetail: number) => {
+    const u = (material as THREE.ShaderMaterial).uniforms;
+    u.uImageTexture.value = image;
+    u.uReveal.value = weight;
+    if (u.uShellDetailOn) u.uShellDetailOn.value = photoDetail;
+    (material as THREE.ShaderMaterial).uniformsNeedUpdate = true;
+  };
+  mesh.onBeforeRender = (_r, _s, _c, _g, material) => {
+    if (material === splats || material === points) return;
+    const u = (material as THREE.ShaderMaterial).uniforms;
+    photo = u.uImageTexture.value; reveal = u.uReveal.value; detail = u.uShellDetailOn?.value ?? 0;
+    swap(material, color, 0, 0);
+  };
+  mesh.onAfterRender = (_r, _s, _c, _g, material) => { if (material !== splats && material !== points) swap(material, photo, reveal, detail); };
+  return {
+    mesh, torn,
+    use(mode: 'shell' | 'splat' | 'points', photo: THREE.ShaderMaterial) {
+      mesh.renderOrder = mode === 'points' ? 0.5 : -1;
+      mesh.material = mode === 'shell' ? photo : mode === 'splat' ? splats : points;
+      if (mode === 'shell') return;
+      // Shared by reference: the sliders of the photo's own material reach the estimate too.
+      const u = (mesh.material as THREE.ShaderMaterial).uniforms;
+      for (const key of mode === 'splat' ? SPLAT_KEYS : POINT_KEYS) u[key] = photo.uniforms[key];
+      u.uHiddenColor ??= { value: color };
+      u.uHiddenAspect ??= { value: input.aspect };
+    },
+    dispose() {
+      mesh.removeFromParent();
+      geometry.dispose(); splats.dispose(); points.dispose(); color.dispose(); torn.dispose();
+    },
+  };
+}

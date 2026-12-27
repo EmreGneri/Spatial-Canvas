@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { dugme as temaDugme, renk } from './tema';
+import { dugme as temaDugme, insanSesi, renk, yazi } from './tema';
+import { GOMULU_KAPAK, MOD_KAPAK_BOY, MOD_KAPAK_EN } from './modOnizleme';
 import type { Engine } from '../engine';
 
 export type RenderMode = 'points' | 'ascii' | 'neon' | 'solid' | 'splat' | 'crystal';
@@ -14,16 +15,28 @@ const MODES: { id: RenderMode; label: string }[] = [
   { id: 'crystal', label: 'Crystal' },
 ];
 
-const rowStyle: CSSProperties = {
+/**
+ * Şerit SARAR, kaymaz.
+ *
+ * Yatay kaydırma (nowrap + overflowX) denendi ve KALDIRILDI: 390 px'te
+ * sayfayı 86 px taşırıyordu (tuval 464 px'e çıkıyordu), çünkü satırın
+ * min-content genişliği altı karenin toplamı ve üst kaplar ona göre
+ * büyüyor. Asıl mesele şu: kaydırmanın kazandırdığı dikey yer TUVALE
+ * GİTMİYOR — tuvalin yüksekliği en-boy oranıyla GENİŞLİKTEN türüyor, boşta
+ * kalan dikey yerden değil. Yani kazanç yalnız biraz daha az sayfa kaydırma
+ * olurdu; karşılığında taşma hatası geliyordu.
+ */
+function rowStyle(dar: boolean): CSSProperties {
+  return {
   display: 'flex',
   gap: 4,
   alignItems: 'center',
-  // Z3: satır sarmıyordu; telefonda 786 px'e uzayıp kadrajı taşırıyordu.
   flexWrap: 'wrap',
   maxWidth: '100%',
   fontFamily: 'ui-monospace, "Cascadia Mono", Consolas, monospace',
   fontSize: 12,
-};
+  };
+}
 
 /**
  * Mod düğmeleri tema dilini kullanır (tasarim-kurallari.md · Fitts +
@@ -35,16 +48,102 @@ function buttonStyle(active: boolean): CSSProperties {
   return { ...temaDugme(active), cursor: active ? 'default' : 'pointer' };
 }
 
+/**
+ * MOD KARESİ — adı değil görüntüsü.
+ *
+ * Altı mod düz kelimeydi; bir modun ne yaptığını adından bilmek onu daha
+ * önce görmüş olmayı gerektiriyor. Kare, seçimi okumaktan bakmaya taşıyor.
+ * Etiket kalıyor (kare tek başına hangi modun hangisi olduğunu söylemez),
+ * ama artık ikincil.
+ *
+ * AKTİF HÂL köşe çentiğiyle işaretlenir, yalnız parlaklıkla değil: paletten
+ * hue kalktığı için tek ayırt edici olarak parlaklık yeterli kontrast
+ * vermiyordu (bkz. tema.ts, iki ses + komut).
+ */
+function ModKaresi({ id, label, aktif, kapak, onClick }: {
+  id: RenderMode; label: string; aktif: boolean; kapak?: string; onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={aktif}
+      aria-label={label}
+      onClick={onClick}
+      title={label}
+      style={{
+        position: 'relative',
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 3,
+        padding: 3,
+        background: 'transparent',
+        border: '1px solid transparent',
+        borderColor: aktif ? renk.kenarGuclu : 'transparent',
+        cursor: aktif ? 'default' : 'pointer',
+        minHeight: 32,
+      }}
+    >
+      <span
+        style={{
+          width: MOD_KAPAK_EN,
+          height: MOD_KAPAK_BOY,
+          display: 'block',
+          border: `1px solid ${aktif ? renk.metin : renk.kenar}`,
+          background: kapak ? `#000 center/cover no-repeat url(${JSON.stringify(kapak)})` : renk.yuzey2,
+          // Kapağı olmayan mod SÖNÜK durur: boş kare "bu mod böyle görünür"
+          // demez, "henüz bu sahnede denenmedi" der.
+          opacity: kapak ? (aktif ? 1 : 0.82) : 0.45,
+        }}
+      />
+      <span style={{ ...insanSesi(yazi.kucuk), fontWeight: aktif ? 500 : 400, color: aktif ? renk.metin : renk.metinSolgun, lineHeight: 1 }}>
+        {label}
+      </span>
+      {aktif && <><i style={centik('ust')} /><i style={centik('alt')} /></>}
+    </button>
+  );
+}
+
+/** Aktif karenin köşe çentikleri — iki ses kuralının görsel karşılığı. */
+function centik(yer: 'ust' | 'alt'): CSSProperties {
+  const ortak = { position: 'absolute', width: 6, height: 6, borderStyle: 'solid', borderColor: renk.metin } as const;
+  return yer === 'ust'
+    ? { ...ortak, top: 0, left: 0, borderWidth: '1px 0 0 1px' }
+    : { ...ortak, bottom: 0, right: 0, borderWidth: '0 1px 1px 0' };
+}
+
 export function ModeSelector({
   engine,
   mode,
   onChange,
   onReset,
+  dar = false,
+  araclarAyri = false,
+  kapaklar,
+  gomuluKapakKullan = false,
   sunum = false,
 }: {
   engine: Engine;
   mode: RenderMode;
   onChange: (mode: RenderMode) => void;
+  /** Dar ekran: kare şeridi sarmaz, yatay kayar. */
+  dar?: boolean;
+  /**
+   * Sahne araçlarını (↺ · canlı · düz) BU satıra koyma — çağıran taraf
+   * SahneAraclari'yı kendi istediği yere koyar. Dar ekranda bunlar
+   * "ileri araçlar" kapısına giriyor: altı mod karesi zaten satırı
+   * dolduruyor, üç kumanda daha araya girince hangisinin mod hangisinin
+   * ayar olduğu okunmuyor.
+   */
+  araclarAyri?: boolean;
+  /** Bu kaynakta üretilmiş mod kapakları (mod kimliği → dataURL). */
+  kapaklar?: Record<string, string>;
+  /**
+   * Kaynak, açılışın sentetik sahnesi mi? Öyleyse üretilmiş kapağı olmayan
+   * mod, o sahnenin GÖMÜLÜ gerçek karesini gösterir. Başka bir kaynakta bu
+   * kareler yalan söyleyeceği için kullanılmaz.
+   */
+  gomuluKapakKullan?: boolean;
   /** Sıfırlama sonrası kabuk (App) log/gösterge tazelemek isterse. */
   onReset?: () => void;
   /**
@@ -55,19 +154,35 @@ export function ModeSelector({
   sunum?: boolean;
 }) {
   return (
-    <div style={rowStyle}>
+    <div style={rowStyle(dar)}>
 
       {MODES.map(({ id, label }) => (
-        <button
+        <ModKaresi
           key={id}
-          type="button"
-          aria-pressed={mode === id}
-          style={buttonStyle(mode === id)}
+          id={id}
+          label={label}
+          aktif={mode === id}
+          kapak={kapaklar?.[id] ?? (gomuluKapakKullan ? GOMULU_KAPAK[id] : undefined)}
           onClick={() => onChange(id)}
-        >
-          {label}
-        </button>
+        />
       ))}
+      {!araclarAyri && <SahneAraclari engine={engine} onReset={onReset} sunum={sunum} />}
+    </div>
+  );
+}
+
+
+/**
+ * SAHNE ARAÇLARI — sıfırla · canlı fotoğraf · düz video.
+ *
+ * Mod DEĞİL, sahne kumandası. Geniş ekranda mod şeridinin yanında durur;
+ * dar ekranda "ileri araçlar" kapısına taşınır (araclarAyri).
+ */
+export function SahneAraclari({ engine, onReset, sunum = false }: {
+  engine: Engine; onReset?: () => void; sunum?: boolean;
+}) {
+  return (
+    <>
       {/* SIFIRLA — efekt kollarıyla oynadıktan sonra başlangıç noktasına
           dönmenin tek yolu. Medyayı ve grafı SİLMEZ: yalnız render/pass/look/
           sim parametreleri ve kamera pozu başa döner (Engine.resetRenderParams
@@ -90,7 +205,7 @@ export function ModeSelector({
       </button>
       <LivePhotoControls engine={engine} />
       {!sunum && <FlatVideoToggle engine={engine} />}
-    </div>
+    </>
   );
 }
 

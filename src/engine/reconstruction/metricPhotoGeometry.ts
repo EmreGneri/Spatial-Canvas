@@ -238,12 +238,34 @@ export function updateMetricPhotoSplatGeometry(home: Float32Array, grid: number,
   }
 }
 
-/** The observed metric surface receives a thin backing, never an invented body volume. */
-export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSize = 192): ShellMeshData | null {
-  const side = gridSize + 1, count = side * side;
+/** Width of a depth step on the live shell grid. */
+const STEP_CELLS = 3;
+
+/**
+ * Depth (1 = near) of a separated subject for a surface that the mask cuts later: the background, which is
+ * not drawn, comes up to the back of the subject. The rim where the mask is wider than the subject's depth
+ * otherwise stays metres behind as loose scraps from the side.
+ */
+export function subjectDepth(depth: Float32Array, mask: Float32Array): Float32Array {
+  const inside = depth.filter((_, i) => mask[i] >= .5).sort();
+  // The rim itself is part of the mask: its share of the pixels must not set the level.
+  const back = inside[Math.floor(inside.length * .2)] ?? 0;
+  return depth.map(d => Math.max(d, back));
+}
+
+/**
+ * The observed metric surface receives a thin backing, never an invented body volume.
+ * `fill`: a cell across a depth step is drawn on one of its two surfaces, moved along the rays of a camera
+ * at (0, 0, cameraDistance): no hole from the front, no curtain from the side. Left out: the cell is dropped.
+ * `steepOnly`: a photo's grid is twice as fine, where the side of a nose looks like a blurred step: only the
+ * cells that would be dropped are filled.
+ */
+export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSize = 192,
+  fill?: { cameraDistance: number; near: boolean; steepOnly?: boolean }): ShellMeshData | null {
+  const side = gridSize + 1, count = side * side, all = count * (fill ? 3 : 2);
   const samples = new Float32Array(count * 4);
-  const positions = new Float32Array(count * 6), uvs = new Float32Array(count * 4);
-  const normals = new Float32Array(count * 6), shell = new Float32Array(count * 2);
+  const positions = new Float32Array(all * 3), uvs = new Float32Array(all * 2);
+  const normals = new Float32Array(all * 3), shell = new Float32Array(all);
   for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
     const i = y * side + x, u = x / gridSize, v = y / gridSize;
     projection.project(u, v, samples, i * 4);
@@ -255,36 +277,83 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
       shell[j] = 1 - back;
     }
   }
-  const indices: number[] = [], edges = new Map<string, [number, number] | null>();
+  // A grid edge belongs to its first vertex: right, down-left or down. At most two triangles share it.
+  const indices = new Uint32Array(gridSize * gridSize * 12 + side * side * 18);
+  const uses = new Uint8Array(count * 3), first = new Uint32Array(count * 6);
+  let filled = 0, listed = 0;
+  /** A depth jump does not join two surfaces (same rule as the splat neighbours): no stretched curtain from the side. */
+  const torn = (u: number, v: number) => {
+    const dx = samples[u * 4] - samples[v * 4], dy = samples[u * 4 + 1] - samples[v * 4 + 1];
+    const dz = samples[v * 4 + 2] - samples[u * 4 + 2], run = Math.sqrt(dx * dx + dy * dy);
+    if (Math.abs(dz) > 6 * run) return true;
+    // Not on a separated subject: its background is already close behind it, and a nose or cheek is as steep.
+    if (!fill || fill.near || fill.steepOnly || Math.abs(dz) < 2.5 * run) return false;
+    // A silhouette step blurred over two or three cells is as steep as street-level ground, but it ends:
+    // the ground goes on at the same slope two cells further each way.
+    const step = v - u, from = u - 2 * step, to = v + 2 * step;
+    if (from < 0 || to < 0 || from >= count || to >= count || Math.abs(from % side - to % side) > 5) return false;
+    return (samples[to * 4 + 2] - samples[from * 4 + 2]) / dz < 3.5;
+  };
+  const edge = (u: number, v: number) => {
+    const low = Math.min(u, v), step = Math.abs(u - v), key = low * 3 + (step === 1 ? 0 : step === side ? 2 : 1);
+    if (!uses[key]++) { first[listed++] = u; first[listed++] = v; }
+  };
+  // Third vertex block: every sample moved to the farthest (nearest) surface around it. Depth steps are
+  // two or three cells wide, so the cell's own corners would leave slats between the surfaces.
+  let copied: Uint32Array | null = null;
+  if (fill) {
+    copied = new Uint32Array(count);
+    const rows = new Uint32Array(count);
+    const better = (a: number, b: number) => samples[a * 4 + 2] !== samples[b * 4 + 2]
+      && (samples[a * 4 + 2] > samples[b * 4 + 2]) === fill.near;
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      let best = y * side + x;
+      for (let q = Math.max(0, x - STEP_CELLS); q <= Math.min(gridSize, x + STEP_CELLS); q++) if (better(y * side + q, best)) best = y * side + q;
+      rows[y * side + x] = best;
+    }
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const v = y * side + x, j = v + 2 * count;
+      let best = rows[v];
+      for (let q = Math.max(0, y - STEP_CELLS); q <= Math.min(gridSize, y + STEP_CELLS); q++) if (better(rows[q * side + x], best)) best = rows[q * side + x];
+      const z = samples[best * 4 + 2], ray = (1 - z / fill.cameraDistance) / (1 - samples[v * 4 + 2] / fill.cameraDistance);
+      positions[j * 3] = samples[v * 4] * ray; positions[j * 3 + 1] = samples[v * 4 + 1] * ray; positions[j * 3 + 2] = z;
+      uvs.set(uvs.subarray(v * 2, v * 2 + 2), j * 2);
+      shell[j] = 1;
+      copied[v] = best;
+    }
+  }
   const triangle = (a: number, b: number, c: number) => {
     if (samples[a * 4 + 3] < .5 || samples[b * 4 + 3] < .5 || samples[c * 4 + 3] < .5) return;
-    // Derinlik sıçraması iki yüzeyi bağlamaz (splat komşuluğuyla aynı kural): yandan
-    // bakınca gerilmiş "perde" üçgenleri oluşmasın.
-    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
-      const xy = Math.hypot(samples[u * 4] - samples[v * 4], samples[u * 4 + 1] - samples[v * 4 + 1]);
-      if (Math.abs(samples[u * 4 + 2] - samples[v * 4 + 2]) > 6 * xy) return;
+    if (torn(a, b) || torn(b, c) || torn(c, a)) {
+      if (fill) for (const v of [a, b, c]) indices[filled++] = v + 2 * count;
+      return;
     }
-    indices.push(a,b,c,c+count,b+count,a+count);
-    for (const [u,v] of [[a,b],[b,c],[c,a]]) {
-      const key = u < v ? `${u},${v}` : `${v},${u}`;
-      edges.set(key, edges.has(key) ? null : [u,v]);
-    }
+    indices[filled++] = a; indices[filled++] = b; indices[filled++] = c;
+    indices[filled++] = c + count; indices[filled++] = b + count; indices[filled++] = a + count;
+    edge(a, b); edge(b, c); edge(c, a);
+    // Front normals use only the observed surface; backing and walls cannot soften its contour.
+    const x = positions[a * 3], y = positions[a * 3 + 1], z = positions[a * 3 + 2];
+    const bx = positions[b * 3] - x, by = positions[b * 3 + 1] - y, bz = positions[b * 3 + 2] - z;
+    const cx = positions[c * 3] - x, cy = positions[c * 3 + 1] - y, cz = positions[c * 3 + 2] - z;
+    const nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx;
+    normals[a * 3] += nx; normals[a * 3 + 1] += ny; normals[a * 3 + 2] += nz;
+    normals[b * 3] += nx; normals[b * 3 + 1] += ny; normals[b * 3 + 2] += nz;
+    normals[c * 3] += nx; normals[c * 3 + 1] += ny; normals[c * 3 + 2] += nz;
   };
   for (let y = 0; y < gridSize; y++) for (let x = 0; x < gridSize; x++) {
     const a = y * side + x, b = a + 1, c = a + side, d = c + 1;
     triangle(a,c,b); triangle(b,c,d);
   }
-  if (!indices.length) return null;
-  // Front normals use only the observed surface; backing and walls cannot soften its contour.
-  for (let i = 0; i < indices.length; i += 6) {
-    const [a,b,c] = indices.slice(i,i+3), ab = [0,1,2].map(k=>positions[b*3+k]-positions[a*3+k]), ac = [0,1,2].map(k=>positions[c*3+k]-positions[a*3+k]);
-    const n = [ab[1]*ac[2]-ab[2]*ac[1],ab[2]*ac[0]-ab[0]*ac[2],ab[0]*ac[1]-ab[1]*ac[0]];
-    for (const v of [a,b,c]) for (let k=0;k<3;k++) normals[v*3+k]+=n[k];
-  }
+  if (!filled) return null;
   for (let i=0;i<count;i++) {
-    const length = Math.hypot(normals[i*3],normals[i*3+1],normals[i*3+2]);
+    const x = normals[i*3], y = normals[i*3+1], z = normals[i*3+2], length = Math.sqrt(x*x+y*y+z*z);
     for(let k=0;k<3;k++) { normals[i*3+k] = length ? normals[i*3+k]/length : Number(k===2); normals[(i+count)*3+k]=-normals[i*3+k]; }
   }
-  for (const edge of edges.values()) if (edge) { const [a,b]=edge; indices.push(b,a,a+count,b,a+count,b+count); }
-  return { positions,uvs,normals,shell,indices:Uint32Array.from(indices) };
+  if (copied) for (let v = 0; v < count; v++) normals.set(normals.subarray(copied[v] * 3, copied[v] * 3 + 3), (v + 2 * count) * 3);
+  for (let i = 0; i < listed; i += 2) {
+    const a = first[i], b = first[i + 1], low = Math.min(a, b), step = Math.abs(a - b);
+    if (uses[low * 3 + (step === 1 ? 0 : step === side ? 2 : 1)] !== 1) continue;
+    for (const v of [b, a, a + count, b, a + count, b + count]) indices[filled++] = v;
+  }
+  return { positions,uvs,normals,shell,indices:indices.slice(0,filled) };
 }

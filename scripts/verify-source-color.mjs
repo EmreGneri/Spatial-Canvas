@@ -10,7 +10,7 @@ const {createSolidMaterial}=await import('../src/shaders/solidMaterial.ts');
 const {createCrystalMaterial}=await import('../src/shaders/crystalMaterial.ts');
 const {createNeonWireMaterial}=await import('../src/shaders/neonWireMaterial.ts');
 const originalDocument=globalThis.document;
-globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},fillText(){}})})};
+globalThis.document={createElement:()=>({width:0,height:0,getContext:()=>({fillRect(){},fillText(){},getImageData:()=>({data:[]})})})};
 // Atlas rasterization is the only browser dependency; texture ownership and
 // source switching run through the real production materials and Engine.
 try {

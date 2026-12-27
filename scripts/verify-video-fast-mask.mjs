@@ -28,6 +28,7 @@ assert.equal(hizliMaskeKullan(0.95, true), false, 'near-full-frame mask rejected
   assert.equal(d({}), true, 'no verdict yet: IS-Net waits');
   assert.equal(d({ gecenMs: 4999 }), true);
   assert.equal(d({ gecenMs: 5000 }), false, 'budget spent: IS-Net starts');
+  assert.equal(d({ gecenMs: -Infinity }), true, 'fast model still loading: IS-Net waits');
   assert.equal(d({ duraklatildi: true }), false, 'paused: no new frame can decide, IS-Net starts');
   assert.equal(d({ kararVerildi: true }), false, 'verdict reached or fast path failed');
   assert.equal(d({ hizliYol: false }), false, '?hizliMaske=isnet never waits');
@@ -131,7 +132,7 @@ assert.match(worker, /loaded\.segment\(new ImageData\(16, 16\)\)\.close\(\);[\s\
 assert.match(worker, /let delegate: 'GPU' \| 'CPU' = model === 'selfie' \? 'CPU' : 'GPU';/, 'selfie on CPU, multiclass keeps the GPU delegate');
 assert.match(worker, /canvas: new OffscreenCanvas\(1, 1\)/, 'GPU delegate keeps its own canvas');
 assert.match(worker, /if \(invert\) for \(let i = 0; i < data\.length; i\+\+\) data\[i\] = 1 - data\[i\];/);
-assert.match(worker, /segmenter\.segment\(new ImageData.*result =>/, 'borrow the result inside the synchronous callback');
+assert.match(worker, /segmenter\.segment\(image, result =>/, 'borrow the result inside the synchronous callback');
 assert.match(worker, /new Float32Array\(mask\.getAsFloat32Array\(\)\)/, 'transfer an owned copy');
 
 // 5. App wiring.
@@ -139,15 +140,25 @@ const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const body = app.slice(app.indexOf('function startVideoDepth'), app.indexOf('onStaleDrop'));
 assert.match(body, /const fastModel = fastMaskModel\(location\.search\);/);
 assert.match(body, /if \(fastModel && !fastRequested && !segmentKapaliRef\.current\) \{/, 'nothing is downloaded until the user-off latch is released');
-assert.match(body, /void loadPersonMaskWorker\(fastModel\)\.then\(\(w\) => \{ if \(!iptal\) fastWorker = w; \}\)/, 'a load finishing after a video switch is ignored');
-assert.match(body, /fastReady\?\.frame === d\.colorFrame \? fastReady : null;/, 'a Worker result only for its own depth frame');
+assert.match(body, /void loadPersonMaskWorker\(fastModel\)\.then\(\(w\) => \{ if \(!iptal\) \{ fastWorker = w; startIsNetBudget\(\); \} \}\)/, 'a load finishing after a video switch is ignored; the budget runs from here');
+assert.match(body, /const fastFor = \(frame: ImageData \| undefined\) => fastResults\.find\(r => r\.frame === frame\) \?\? null;/, 'a Worker result only for its own depth frame');
 assert.match(body, /if \(istek && !fastActive && !isNetWaits\(\)\) captureMask\(istek\);/, 'IS-Net requests unchanged once the fast path has decided');
 // Everything that ends the wait starts IS-Net at once, also without a new depth frame.
 assert.match(body, /let fastSettled = !fastModel;/, '?hizliMaske=isnet never waits');
 assert.match(body, /const stopFastMask = [\s\S]*?releaseIsNet\(\);\s*\};/, 'Worker error or a 2 s job starts IS-Net');
 assert.match(body, /hızlı maske yüklenemedi[^\n]*\n\s*releaseIsNet\(\);/, 'load failure starts IS-Net');
-assert.match(body, /budgetTimer = setTimeout\(budgetSpent, HIZLI_MASKE_BUTCE_MS\);\s*video\.addEventListener\('pause', releaseIsNet, \{ once: true, signal: budgetStop\.signal \}\);/, 'budget and pause start IS-Net');
-assert.match(body, /const budgetSpent = \(\) => \{\s*if \(document\.visibilityState !== 'hidden'\) \{ releaseIsNet\(\); return; \}\s*document\.addEventListener\('visibilitychange', \(\) => \{\s*fastBudgetFrom = performance\.now\(\);\s*budgetTimer = setTimeout\(budgetSpent, HIZLI_MASKE_BUTCE_MS\);\s*\}, \{ once: true, signal: budgetStop\.signal \}\);/, 'hidden tab: the budget restarts once visible');
+assert.match(body, /fastBudgetFrom = Infinity;\s*video\.addEventListener\('pause', releaseIsNet, \{ once: true, signal: budgetStop\.signal \}\);/, 'pause starts IS-Net; the fast model\'s own loading does not');
+assert.match(body, /const startIsNetBudget = \(\) => \{\s*fastBudgetFrom = performance\.now\(\);\s*budgetTimer = setTimeout\(budgetSpent, HIZLI_MASKE_BUTCE_MS\);\s*\};/, 'budget starts IS-Net');
+assert.match(body, /const budgetSpent = \(\) => \{[^{}]*\{ budgetTimer = setTimeout\(budgetSpent, left\); return; \}\s*if \(document\.visibilityState !== 'hidden'\) \{ releaseIsNet\(\); return; \}\s*document\.addEventListener\('visibilitychange', \(\) => \{\s*fastBudgetFrom = performance\.now\(\);\s*budgetTimer = setTimeout\(budgetSpent, HIZLI_MASKE_BUTCE_MS\);\s*\}, \{ once: true, signal: budgetStop\.signal \}\);/, 'hidden tab: the budget restarts once visible');
+assert.match(body, /const personSeen = \(\) => \{\s*personAt = performance\.now\(\);\s*if \(fastBudgetFrom !== null\) fastBudgetFrom = personAt;\s*\};/, 'a person mask while the depth model still loads restarts the budget: no IS-Net download');
+assert.equal((body.match(/personSeen\(\);/g) ?? []).length, 3, 'display, look-ahead and depth-frame masks all count');
+// A dancer at 3.5-5 % of the picture dips below 4 % for single pictures. That must neither end the fast path
+// (IS-Net download, no mask) nor ask for the 8 % opening size again while a person of this scene is separated.
+assert.match(body, /const isPerson = \(coverage: number\) => hizliMaskeKullan\(coverage, fastActive \|\| \(segmentRef\.current && personAt > -Infinity\)\);/);
+assert.match(body, /const personNear = \(\) => performance\.now\(\) - personAt < HIZLI_MASKE_TUTMA_MS;/);
+assert.match(body, /fastActive = person \|\| \(fastActive && personNear\(\)\);/);
+assert.equal((body.match(/hizliMaskeKullan\(/g) ?? []).length, 1, 'one rule for every fast mask');
+assert.match(body, /if \(reason !== 'loop'\) personAt = -Infinity;/, 'a new scene opens at 8 % again');
 // A source change drops the budget's timer and listeners, on both stop functions.
 assert.equal((app.match(/clearTimeout\(budgetTimer\);\s*budgetStop\.abort\(\);/g) ?? []).length, 2, 'budget cleaned up on stop');
 // Engine: a Worker mask of the wrong size is refused, not thrown.
@@ -155,24 +166,30 @@ const engine = readFileSync(new URL('../src/engine/Engine.ts', import.meta.url),
 assert.match(engine, /const on = !!mask && mask\.data\.length === mask\.width \* mask\.height/, 'mask size checked');
 assert.match(body, /gizli: document\.visibilityState === 'hidden',/, 'the frame path waits in a hidden tab too');
 assert.match(body, /if \(!varMi\) \{\s*releaseIsNet\(\);/, 'no WebGPU: no driver will ever decide');
-assert.match(body, /if \(fast\) \{\s*fastReady = null;\s*fastSettled = true;/, 'the first fast result is the verdict, person or not');
+assert.match(body, /if \(fast\) \{\s*fastResults = fastResults\.slice\([^\n]*\);\s*fastSettled = true;/, 'the first fast result is the verdict, person or not');
 assert.match(body, /const releaseIsNet = \(\) => \{\s*if \(fastSettled\) return;\s*fastSettled = true;\s*captureMask\('ilk'\);/);
 assert.match(body, /if \(!fastActive \|\| video\.paused\) captureMask\(\);/, 'separation back on with the fast path running: no IS-Net download');
 // Miss counter: only a frame the Worker really received can miss its depth frame.
-assert.match(body, /if \(fastWorker && d\.colorFrame === fastSentFrame && !segmentKapaliRef\.current && !fast\) videoStats\.fastMaskMisses\+\+;/);
+assert.match(body, /if \(fastWorker && d\.colorFrame && fastSent\.has\(d\.colorFrame\) && !segmentKapaliRef\.current && !fast\) videoStats\.fastMaskMisses\+\+;/);
 assert.match(body, /if \(mask && mask\.colorFrame !== d\.colorFrame && d\.colorFrame\) \{/, 'track missed fast masks too');
 const branch = body.slice(body.indexOf('if (fast) {'), body.indexOf('const mask = segmentRef.current ? videoMask : null;'));
 assert.match(branch, /maskRevision\+\+;/, 'in-flight IS-Net job dropped');
 assert.match(branch, /colorFrame: fast\.frame, job, fast: true \};/);
-assert.match(branch, /else if \(videoMask\?\.fast\) \{\s*videoMask = null;/, 'no person: a fast mask is never kept stale');
-assert.match(app, /onColorFrame: \(frame, mediaTime\) => \{\s*if \(yuzIzgara\) videoYuz\?\.iste\([^\n]*\);\s*const worker = fastWorker;\s*if \(!worker \|\| segmentKapaliRef\.current\) return;/, 'latch on (or no fast model): no mask Worker job; the face job is independent of the mask');
+assert.match(branch, /else if \(!fastActive && videoMask\?\.fast\) \{\s*videoMask = null;/, 'no person: a fast mask outlives a short dip only, and only where the tracker still finds it');
+assert.match(app, /onColorFrame: \(frame, mediaTime\) => \{\s*videoYuz\?\.iste\([^\n]*\);\s*const worker = fastWorker;\s*if \(!worker \|\| segmentKapaliRef\.current\) return;/, 'latch on (or no fast model): no mask Worker job; the face job is independent of the mask');
 assert.match(app, /if \(iptal \|\| !mask \|\| fastWorker !== worker\) return;/, 'a result from a replaced Worker or an old video is dropped');
-assert.match(app, /fastSentFrame = frame;\s*worker\.segment\(frame\)/);
+assert.match(app, /fastSent\.add\(frame\);\s*const streamed = [^\n]*\n\s*const work = \(streamed \?\? worker\.segment\(frame\)\)\.then/);
 // Live mask: only while in use, separation on, and not from before a seek; off on every way out.
-assert.match(app, /epoch !== fastEpoch \|\| segmentKapaliRef\.current \|\|\s*\(displayAnchor && mediaTime < displayAnchor\.mediaTime\)/);
+assert.match(app, /if \(epoch !== fastEpoch \|\| segmentKapaliRef\.current\) return;/);
+assert.match(app, /else if \(!displayAnchor \|\| !after\(displayAnchor\.mediaTime, \{ mediaTime \}\)\) \{/, 'an older mask never replaces a newer one');
+assert.match(app, /!mask \|\| mediaDelta\(time, mask\.mediaTime, video\.duration, video\.loop\) > 0;/, 'newer also across the loop: no gap without a mask');
+assert.match(app, /if \(!anchor \|\| \(time < anchor\.mediaTime - 0\.05 && after\(time, anchor\)\)\) return null;/, 'a mask from before the loop is no anchor');
+assert.match(app, /if \(!after\(mediaTime, videoMask\) \|\| !after\(mediaTime, displayAnchor\)\) return;/);
+assert.match(app, /\(fastSettled && !fastActive\) \|\| performance\.now\(\) - lastDisplayRequest < 90\) return null;/, 'a person without any mask asks for one, also after the first depth');
+assert.match(app, /if \(lookahead && lookahead\.ahead\(mediaTime\) > 0\.03\) \{[^}]*\}\);\s*return;/, 'a mask of a picture that is not on screen yet waits for it');
 assert.match(app, /setVideoLiveMask\(anchor,dx,dy,lost\)/);
 assert.doesNotMatch(app, /setVideoLiveMask\(mask\)/, 'never publish a delayed raw mask');
-assert.match(body, /if \(!fastActive\) engineRef\.current\?\.setVideoLiveMask\(null\);/, 'person left');
+assert.match(body, /if \(!fastActive\) \{\s*engineRef\.current\?\.setVideoLiveMask\(null\);/, 'person left');
 assert.match(body, /const stopFastMask = [\s\S]*?setVideoLiveMask\(null\);/, 'Worker stopped');
 const onDiscontinuity = app.slice(app.indexOf('onDiscontinuity: (reason)'), app.indexOf('onStaleDrop'));
 assert.match(onDiscontinuity, /fastEpoch\+\+;\s*engineRef\.current\?\.setVideoLiveMask\(null\);/, 'seek or cut');

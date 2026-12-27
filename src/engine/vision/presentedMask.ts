@@ -9,6 +9,9 @@ export interface MaskAnchor {
   mediaTime: number;
 }
 
+/** Longest gap (s) over which a silhouette without a whole-body match may still be shown. */
+const RECENT_MASK = 0.1;
+
 export function alignPresentedMask(anchor: MaskAnchor, frame: MaskAnchor['colorFrame'], time: number) {
   if (!Number.isFinite(time) || time < anchor.mediaTime - 0.05) return null;
   const shift = estimateMaskShift(anchor, anchor.colorFrame, frame);
@@ -89,6 +92,11 @@ export function createPresentedMaskTracker(video: HTMLVideoElement, getAnchor: (
       const aligned = refineMovingMask(anchor, frame, shift.dx, shift.dy);
       present(aligned,shift.dx,shift.dy,false);
     }
+    // Fast limbs or a passer-by can defeat the whole-mask match between neighbouring pictures. The
+    // silhouette is then only a few frames old: follow it patch by patch instead of falling back
+    // to the far older depth picture. A cut has no such continuity.
+    else if (shift && !shift.cut && time - anchor.mediaTime <= RECENT_MASK)
+      present(refineMovingMask(anchor, frame, 0, 0),0,0,false);
     else present(null,0,0,true);
   };
 }

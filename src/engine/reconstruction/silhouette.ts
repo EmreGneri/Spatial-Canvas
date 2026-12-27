@@ -868,19 +868,25 @@ export function resampleBilinear(
   dstH: number,
 ): Float32Array {
   const out = new Float32Array(dstW * dstH);
+  // The columns are the same in every row; worked out per pixel they were most of the time.
+  const left = new Int32Array(dstW), right = new Int32Array(dstW), share = new Float64Array(dstW);
+  for (let i = 0; i < dstW; i++) {
+    const sx = ((i + 0.5) * srcW) / dstW - 0.5;
+    const x0 = Math.min(srcW - 1, Math.max(0, Math.floor(sx)));
+    left[i] = x0; right[i] = Math.min(srcW - 1, x0 + 1);
+    share[i] = Math.min(1, Math.max(0, sx - x0));
+  }
   for (let j = 0; j < dstH; j++) {
     const sy = ((j + 0.5) * srcH) / dstH - 0.5;
     const y0 = Math.min(srcH - 1, Math.max(0, Math.floor(sy)));
     const y1 = Math.min(srcH - 1, y0 + 1);
     const ty = Math.min(1, Math.max(0, sy - y0));
+    const a = y0 * srcW, b = y1 * srcW, row = j * dstW;
     for (let i = 0; i < dstW; i++) {
-      const sx = ((i + 0.5) * srcW) / dstW - 0.5;
-      const x0 = Math.min(srcW - 1, Math.max(0, Math.floor(sx)));
-      const x1 = Math.min(srcW - 1, x0 + 1);
-      const tx = Math.min(1, Math.max(0, sx - x0));
-      const top = src[y0 * srcW + x0] * (1 - tx) + src[y0 * srcW + x1] * tx;
-      const bot = src[y1 * srcW + x0] * (1 - tx) + src[y1 * srcW + x1] * tx;
-      out[j * dstW + i] = top * (1 - ty) + bot * ty;
+      const x0 = left[i], x1 = right[i], tx = share[i];
+      const top = src[a + x0] * (1 - tx) + src[a + x1] * tx;
+      const bot = src[b + x0] * (1 - tx) + src[b + x1] * tx;
+      out[row + i] = top * (1 - ty) + bot * ty;
     }
   }
   return out;

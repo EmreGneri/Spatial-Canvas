@@ -87,7 +87,11 @@ assert.match(app, /\{!sunum && engine && \(\s*\n\s*<div[^\n]*\n\s*<div[^\n]*\n\s
 assert.match(app, /\{!sunum && \(\s*\n\s*<pre style/, 'ham log şeridi sunumda mount ediliyor');
 
 // DURUM OKUMALARI ("nesne ayırma: kapalı" vb.) gizlenmeli.
-assert.match(app, /\{!sunum && \(\s*<div[^\n]*scene-vision-controls[^\n]*\n[\s\S]{0,1000}tracker:/,
+// `scene-vision-controls` sınıfı ARANMAZ: o sınıf grubu sahnenin sağ üst
+// köşesine mutlak konumluyordu ve grup "ileri araçlar" panelinin içine
+// taşınınca anlamsız kaldı. Denetlenen şey konum değil, KOŞUL: grup hâlâ
+// tek bir `{!sunum && (` bloğunun içinde ve tracker'ı da kapsıyor.
+assert.match(app, /\{!sunum && \(\s*\n?\s*<div[^\n]*\n[\s\S]{0,1200}tracker:/,
   'tanı toggle grubu sunumda mount ediliyor');
 
 // DEMO SENARYOSUNUN GEREKTİRDİKLERİ KALMALI — fazla kesmek de hata.
@@ -127,10 +131,17 @@ assert.equal(gizlendiMi('sentetik görsel'), false, 'sentetik görsel (1. vuruş
 
 // 1. ÇIKTI BLOĞU KATLANIR: PNG·WebM·5/10/20sn·PLY·imza·AR = 8 kontrol,
 //    hepsi kapanış vuruşuna ait. Katlanınca 8 → 1.
-assert.match(app, /ciktiKatlanir=\{sunum\}/, 'çıktı bloğu sunumda katlanmıyor');
+// Koşul eklenebilir (dar ekran da katlıyor), ama `sunum` HER ZAMAN
+//    katlamalı: başındaki `sunum ||` aranır, sonrası serbest.
+assert.match(app, /ciktiKatlanir=\{sunum(\s*\|\|[^}]*)?\}/, 'çıktı bloğu sunumda katlanmıyor');
 const serit = readFileSync(new URL('../src/ui/TransportSerit.tsx', import.meta.url), 'utf8');
 assert.match(serit, /ciktiKatlanir && !ciktiAcik \?/, 'TransportSerit katlama dalını uygulamıyor');
-assert.match(serit, /↓ çıktı/, 'katlanmış hâlde açma düğmesi yok — çıktı erişilemez olur');
+// Etikete değil DAVRANIŞA bakılır: katlı dalda bloğu açan bir düğme
+//    olmalı. Eskiden "↓ çıktı" metni aranıyordu; etiket "dışa aktar"a
+//    dönünce test kırıldı, oysa düğme yerindeydi.
+const katliDal = serit.slice(serit.indexOf('ciktiKatlanir && !ciktiAcik ?'));
+assert.match(katliDal.slice(0, 900), /onClick=\{\(\) => setCiktiAcik\(true\)\}/,
+  'katlanmış hâlde açma düğmesi yok — çıktı erişilemez olur');
 
 // 2. İLK HAMLE TEK DOLGU: ekranda birden fazla birincil düğme olursa
 //    hiçbiri birincil olmaz.
@@ -152,8 +163,12 @@ assert.match(modSec, /\{on && \(\s*\n\s*<label title="salınım hızı"/,
 // Ve tersi: tanı kontrolleri GERÇEKTEN blokların içinde olmalı.
 // DÜĞMENİN KENDİSİ aranır, log mesajı değil: `say('nesne ayırma: ...')`
 // satırları dosyada daha yukarıda geçiyor ve düz metin araması onları buluyordu.
+// Etiket DEĞİL çağrı aranır: "nesne ayırma: {segment" etiketi "Tüm sahne"
+// olarak yeniden adlandırılınca bu test aylarca kırmızı kaldı ve kimse
+// görmedi. `toggleButton(segment,` düğmenin kendisidir ve yeniden
+// adlandırmadan etkilenmez; log satırlarında geçmez.
 for (const etiket of [
-  'nesne ayırma: {segment', 'maskeyi göster: {showMask', 'tracker: {trackerOn', '          video → 3B',
+  'toggleButton(segment,', 'maskeyi göster: {showMask', 'tracker: {trackerOn', '          video → 3B',
 ]) {
   assert.equal(gizlendiMi(etiket), true, `${etiket.trim()} sunumda hâlâ görünür`);
 }

@@ -5,6 +5,8 @@ import { onceRetry } from '../../depth.ts';
 export interface YuzNoktasi { x: number; y: number; z: number }
 export interface YuzSonucu {
   noktalar: YuzNoktasi[]; genislik: number; yukseklik: number; sureMs: number;
+  /** Landmarks of the other faces in the picture; `noktalar` is the detector's best one. */
+  digerleri?: YuzNoktasi[][];
   /** Ağın üçgenleri (köşe indisleri, 3'lü); rölyef haritası görünür yüzeyi bununla çizer. */
   ucgenler?: Uint16Array;
 }
@@ -19,6 +21,8 @@ export function mozaiktenUcgenler(kenarlar: readonly { start: number; end: numbe
   return Uint16Array.from(out);
 }
 let ucgenler: Uint16Array | undefined;
+/** Faces of a group photo that get a relief. */
+const EN_COK_YUZ = 6;
 
 type Tespitci = import('@mediapipe/tasks-vision').FaceLandmarker;
 
@@ -38,7 +42,7 @@ const tespitciYukle = onceRetry<Tespitci>(async () => {
     const run = () => FaceLandmarker.createFromOptions(wasm, {
       baseOptions: { modelAssetPath: '/models/mediapipe/face_landmarker.task', delegate },
       runningMode: 'IMAGE',
-      numFaces: 1,
+      numFaces: EN_COK_YUZ,
       outputFaceBlendshapes: false,
       outputFacialTransformationMatrixes: false,
     });
@@ -62,12 +66,13 @@ export async function yuzNoktalari(kaynak: HTMLCanvasElement | HTMLImageElement)
     const t0 = performance.now();
     const tespitci = await tespitciYukle();
     const sonuc = trace ? trace.measureSync('face.detect', () => tespitci.detect(kaynak)) : tespitci.detect(kaynak);
-    const yuz = sonuc.faceLandmarks[0];
+    const [yuz, ...digerleri] = sonuc.faceLandmarks;
     if (!yuz?.length) { uyar('yüz bulunamadı'); return null; }
     const genislik = kaynak instanceof HTMLImageElement ? kaynak.naturalWidth : kaynak.width;
     const yukseklik = kaynak instanceof HTMLImageElement ? kaynak.naturalHeight : kaynak.height;
     return {
       noktalar: yuz.map(({ x, y, z }) => ({ x, y, z })),
+      ...(digerleri.length ? { digerleri: digerleri.map((d) => d.map(({ x, y, z }) => ({ x, y, z }))) } : {}),
       ucgenler,
       genislik, yukseklik,
       sureMs: performance.now() - t0,

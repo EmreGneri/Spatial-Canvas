@@ -11,7 +11,7 @@
 // disk, yarıçap 2σ (SPLAT_CUTOFF), yassılık ihmal.
 //   node scripts/verify-splat-yan.mjs
 import assert from 'node:assert/strict';
-const { splatGeometrisiTuret } = await import('../src/engine/splatGeometri.ts');
+const { splatGeometrisiTuret, splatlariIsinaOturt } = await import('../src/engine/splatGeometri.ts');
 
 const G = 128;
 const CUTOFF = 2; // splatMaterial: Gauss 2σ'da kesilir
@@ -113,4 +113,13 @@ const ESIK_YAN = 0.96; // eski hal %90,1 veriyordu (bu test onu yakalar)
 assert.ok(on.kapsama > 0.99, 'ön görünüm delik yok');
 assert.ok(yan.kapsama > ESIK_YAN, `yan görünüm kapsaması ${(yan.kapsama * 100).toFixed(2)}% (eşik ${ESIK_YAN * 100}%)`);
 assert.ok(yan.perde < 0.02, 'süreksizlikte perde yok');
+// Fotoğraf ışını: 3,5 uzaktaki kameradan her splat, derinliği ne olursa olsun kendi pikselinde ve aynı boyda görünür.
+const kabartma = Float32Array.from({ length: G * G }, (_, i) => (i % 7) / 50), ham = B.slice();
+splatlariIsinaOturt(A, B, G * G, 3.5, kabartma);
+for (let o = 0; o < A.length; o += 4) {
+  const olcek = 3.5 / (3.5 - A[o + 2]);
+  assert.ok(Math.abs(A[o + 2] - home[o + 2] - kabartma[o / 4]) < 1e-6);
+  assert.ok(Math.abs(A[o] * olcek - home[o]) < 1e-5 && Math.abs(A[o + 1] * olcek - home[o + 1]) < 1e-5);
+  assert.ok(Math.abs(B[o + 3] * olcek - ham[o + 3]) < 1e-5);
+}
 console.log('verify-splat-yan OK');
