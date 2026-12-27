@@ -2705,9 +2705,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             ileri araçlar
           </summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
-            {/* Raf ve görü denetimleri üst bardan buraya taşındı:
-                presetler · efektler · nesne ayırma · tracker · maske ·
-                sahne ayarları. Hiçbiri kaldırılmadı. */}
+            {/* Raf denetimleri üst bardan buraya taşındı: presetler ·
+                efektler · maske · sahne ayarları. Hiçbiri kaldırılmadı. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             {/* SAHNE ARAÇLARI dar ekranda buraya taşınır: mod şeridi
                 telefonda zaten yatay kayıyor, araya üç kumanda daha
@@ -2777,23 +2776,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         >
           efektler
         </button>
-        {!sunum && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
-              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
-              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
-            </button>
-            <button
-              style={toggleButton(trackerOn, '#357')}
-              aria-pressed={trackerOn}
-              disabled={busy}
-              onClick={() => setTrackerOn((on) => !on)}
-              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
-            >
-              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
-            </button>
-          </div>
-        )}
         {!sunum && (
           <details open={dar} style={dar ? { display: 'contents' } : undefined}>
             <summary hidden={dar}>sahne ayarları</summary>
@@ -2975,6 +2957,24 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             model {liveRates.model.toFixed(1)} Hz · akış {liveRates.flow.toFixed(1)} Hz
           </span>
         </>}
+        {/* Kapı arkasında DEĞİL: nesne ayırma ve tracker'ı ziyaretçi de kullanır. Masaüstünde sağ üst köşe. */}
+        {!sunum && (
+          <div className={tamEkran ? 'scene-vision-controls' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+            <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
+              title={segment ? 'Tüm sahneyi göster' : 'Özneyi öne çıkar'}>
+              {segment ? 'nesne ayırma: AÇIK' : 'Tüm sahne'}
+            </button>
+            <button
+              style={toggleButton(trackerOn, '#357')}
+              aria-pressed={trackerOn}
+              disabled={busy}
+              onClick={() => setTrackerOn((on) => !on)}
+              title="izleme HUD'u: hedef kutuları motor görüntüsünün üstüne çizilir"
+            >
+              tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
+            </button>
+          </div>
+        )}
         </div>
 
       {/* İPUCU ARTIK BURADA DEĞİL. Hem burada hem transport şeridinde

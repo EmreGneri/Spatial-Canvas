@@ -87,10 +87,8 @@ assert.match(app, /\{!sunum && engine && \(\s*\n\s*<div[^\n]*\n\s*<div[^\n]*\n\s
 assert.match(app, /\{!sunum && \(\s*\n\s*<pre style/, 'ham log şeridi sunumda mount ediliyor');
 
 // DURUM OKUMALARI ("nesne ayırma: kapalı" vb.) gizlenmeli.
-// `scene-vision-controls` sınıfı ARANMAZ: o sınıf grubu sahnenin sağ üst
-// köşesine mutlak konumluyordu ve grup "ileri araçlar" panelinin içine
-// taşınınca anlamsız kaldı. Denetlenen şey konum değil, KOŞUL: grup hâlâ
-// tek bir `{!sunum && (` bloğunun içinde ve tracker'ı da kapsıyor.
+// `scene-vision-controls` sınıfı ARANMAZ: denetlenen şey konum değil,
+// KOŞUL: grup hâlâ tek bir `{!sunum && (` bloğunun içinde ve tracker'ı da kapsıyor.
 assert.match(app, /\{!sunum && \(\s*\n?\s*<div[^\n]*\n[\s\S]{0,1200}tracker:/,
   'tanı toggle grubu sunumda mount ediliyor');
 
