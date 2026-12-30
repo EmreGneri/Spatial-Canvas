@@ -1,7 +1,7 @@
 // trainer.js — WebGPU 3DGS optimizer (anisotropic, sorted; see shaders.js).
 
 import {
-  STRIDE, TILE, ENTRIES_CAP, makeProjectSrc, makeRenderSrc, makeChainSrc,
+  STRIDE, TILE, ENTRIES_CAP, makeProjectSrc, makeRenderSrc, discRenderSrc, makeChainSrc,
   SCAN_SRC, SCATTER_SRC, SORT_SRC, ADAM_SRC, SH_ADAM_SRC, BLIT_SRC, shRestCoefs,
   VIS_COUNT_SRC, VIS_SCAN_SRC, VIS_SCATTER_SRC, makeAdamSrc, makeSHAdamSrc, makeShapeClampSrc,
   GATHER_SRC, REFINE_APPLY_SRC, REFINE_PATCH_SRC, SSIM_SRC, makeSsaaLossSrc,
@@ -426,12 +426,16 @@ export class GSTrainer {
       this.uniVisScan = buf(16, B.UNIFORM | B.COPY_DST, 'uniVisScan');
       d.queue.writeBuffer(this.uniVisScan, 0, new Uint32Array([this.shK * 3, 0, 0, 0]));
     }
-    this.bufGradP = buf(nb, B.STORAGE | B.COPY_SRC, 'gradP'); // COPY_SRC: precision diagnostics
-    this.bufGradF = buf(nb, B.STORAGE | B.COPY_SRC, 'gradF');
-    this.bufM = buf(nb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'adam-m');
-    this.bufV = buf(nb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'adam-v');
-    d.queue.writeBuffer(this.bufM, 0, new Float32Array(this.cap * STRIDE));
-    d.queue.writeBuffer(this.bufV, 0, new Float32Array(this.cap * STRIDE));
+    // local patch (VENDORED.md 2026-12-30): opts.viewOnly never runs the optimiser or a refine, so the
+    // buffers only they touch keep a few rows (the bind groups still need something valid to point at)
+    const optRows = this.opts.viewOnly ? 4 : this.cap;
+    const onb = optRows * STRIDE * 4;
+    this.bufGradP = buf(onb, B.STORAGE | B.COPY_SRC, 'gradP'); // COPY_SRC: precision diagnostics
+    this.bufGradF = buf(onb, B.STORAGE | B.COPY_SRC, 'gradF');
+    this.bufM = buf(onb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'adam-m');
+    this.bufV = buf(onb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'adam-v');
+    d.queue.writeBuffer(this.bufM, 0, new Float32Array(optRows * STRIDE));
+    d.queue.writeBuffer(this.bufV, 0, new Float32Array(optRows * STRIDE));
     this.bufTileCnt = buf(this.maxTiles * 4, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'tileCnt');
     this.bufTileStart = buf((this.maxTiles + 1) * 4, B.STORAGE | B.COPY_SRC, 'tileStart');
     this.bufTileCursor = buf(this.maxTiles * 4, B.STORAGE | B.COPY_SRC, 'tileCursor');
@@ -454,12 +458,13 @@ export class GSTrainer {
       // pass) gradients + Adam moments; zero-initialized per the WebGPU spec
       const shb = this.cap * this.shK * 3 * 4;
       this.bufSH = buf(shb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'sh');
-      this.bufSHGrad = buf(shb, B.STORAGE | B.COPY_SRC, 'shGrad');
+      const oshb = optRows * this.shK * 3 * 4;
+      this.bufSHGrad = buf(oshb, B.STORAGE | B.COPY_SRC, 'shGrad');
       // COPY_SRC is load-bearing: refine() reads these back to relocate donor
       // moments — without it the readback encoder errors and refine silently
       // wrote back ZEROED SH Adam moments every 2500 iters
-      this.bufSHM = buf(shb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'sh-adam-m');
-      this.bufSHV = buf(shb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'sh-adam-v');
+      this.bufSHM = buf(oshb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'sh-adam-m');
+      this.bufSHV = buf(oshb, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'sh-adam-v');
       this.uniSHAdam = buf(48, B.UNIFORM | B.COPY_DST, 'uniSHAdam');
     }
 
@@ -483,9 +488,9 @@ export class GSTrainer {
     // phase-2 refine: 16 bytes/splat gathered for the CPU decision, a plan of
     // 32-byte ops back, executed GPU-side (no params/moments round trip).
     // Plan bound: every dead/new row is one op + at most one op per donor.
-    this.bufGather = buf(this.cap * 16, B.STORAGE | B.COPY_SRC, 'refine-gather');
-    this.bufGatherRead = buf(this.cap * 16, B.COPY_DST | B.MAP_READ, 'refine-gatherRead');
-    this.planCap = Math.ceil(this.cap * 0.75);
+    this.bufGather = buf(optRows * 16, B.STORAGE | B.COPY_SRC, 'refine-gather');
+    this.bufGatherRead = buf(optRows * 16, B.COPY_DST | B.MAP_READ, 'refine-gatherRead');
+    this.planCap = Math.ceil(optRows * 0.75);
     this.bufPlan = buf(this.planCap * 32, B.STORAGE | B.COPY_DST, 'refine-plan');
     this.uniGather = buf(16, B.UNIFORM | B.COPY_DST, 'uniGather');
     this.uniRefine = buf(16, B.UNIFORM | B.COPY_DST, 'uniRefine');   // clone slice
@@ -526,8 +531,8 @@ export class GSTrainer {
         { binding: 4, resource: { buffer: this.bufTileStart } },
       ],
     });
-    const bgRender = (uni) => d.createBindGroup({
-      layout: this.pipeRender.getBindGroupLayout(0),
+    const bgRender = (uni, pipe = this.pipeRender) => d.createBindGroup({
+      layout: pipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: uni } },
         { binding: 1, resource: { buffer: this.bufProj } },
@@ -555,6 +560,8 @@ export class GSTrainer {
     this.bgScatterView = bgScatter(this.uniView);
     this.bgRenderTrain = bgRender(this.uniTrain);
     this.bgRenderView = bgRender(this.uniView);
+    this.bgRenderDisc = null; this.discView = false;
+    this._makeDiscGroup = () => bgRender(this.uniView, this.pipeRenderDisc);
     if (this.ssimW > 0) {
       // SSIM working buffers: A/B pixel-major 16 f32/px, gssim 4 f32/px,
       // endBuf 1 u32/px (per-pixel walk end handed from fwd to bwd kernel)
@@ -964,9 +971,24 @@ export class GSTrainer {
       run(this.pipeRenderBwd, this.bgRenderBwd);
       return;
     }
-    p.setPipeline(this.pipeRender);
-    p.setBindGroup(0, train ? this.bgRenderTrain : this.bgRenderView);
+    const disc = !train && this.discView;
+    p.setPipeline(disc ? this.pipeRenderDisc : this.pipeRender);
+    p.setBindGroup(0, train ? this.bgRenderTrain : disc ? this.bgRenderDisc : this.bgRenderView);
     p.dispatchWorkgroups(gx, gy);
+  }
+
+  /** Local patch (VENDORED.md 2026-12-30): view renders draw each splat as a hard disc instead of a soft
+   *  Gaussian (discRenderSrc). Built on first use; training passes never take this pipeline. */
+  setDiscView(on) {
+    if (on && !this.pipeRenderDisc) {
+      const code = discRenderSrc(makeRenderSrc(this.opts.eCut, this.opts.aMin, this.tileGrad, this.subgroupAgg, 0, 0.2, 2, this.dilate, this.opts.gradSpread ?? 1, this.opts.gradBatch ?? 16, this.opts.gradZeroSkip ?? false, false, this.renderFeat));
+      this.pipeRenderDisc = this.device.createComputePipeline({
+        label: 'render-disc', layout: 'auto',
+        compute: { module: this.device.createShaderModule({ code, label: 'render-disc' }), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
+      });
+    }
+    if (on && !this.bgRenderDisc) this.bgRenderDisc = this._makeDiscGroup();
+    this.discView = on;
   }
 
   /** Profiling-only training steps: the same kernel sequence as stepOnce

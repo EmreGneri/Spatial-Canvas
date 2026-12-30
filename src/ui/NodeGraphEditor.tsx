@@ -388,6 +388,14 @@ function ParamPanel({
           );
         }
         const current = typeof value === 'number' ? value : def.default;
+        if (def.kind === 'toggle') {
+          return (
+            <label key={def.key} style={row}>
+              <span style={{ width: 110 }}>{def.label}</span>
+              <input type="checkbox" checked={current > 0.5} onChange={(e) => onParam(node.id, def.key, e.target.checked ? 1 : 0)} />
+            </label>
+          );
+        }
         const min = def.min ?? 0;
         const max = def.max ?? 1;
         const step = max - min <= 2 ? (max - min) / 200 : (max - min) / 100;

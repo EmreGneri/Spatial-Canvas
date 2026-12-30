@@ -182,6 +182,24 @@ function Slider({
   );
 }
 
+/** 0/1 uniform'u: aç/kapa düğmesi. */
+function Toggle({ uniform, label }: { uniform: { value: number }; label: string }) {
+  const [on, setOn] = useState(uniform.value > 0.5);
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      style={{ ...temaDugme(on), width: '100%' }}
+      onClick={() => {
+        uniform.value = on ? 0 : 1;
+        setOn(!on);
+      }}
+    >
+      {label}: {on ? 'AÇIK' : 'kapalı'}
+    </button>
+  );
+}
+
 /**
  * vec3 renk uniform'u. THREE.Color yerinde mutasyona uğrar — uniform'un
  * tuttuğu obje aynı kalır, material yeniden derlenmez.
@@ -236,6 +254,7 @@ function ParamGroup({
         }
 
         if (typeof uniform.value !== 'number') return null;
+        if (def.kind === 'toggle') return <Toggle key={def.key} uniform={uniform as { value: number }} label={def.label} />;
         const min = def.min ?? 0;
         const max = def.max ?? 1;
         const step = niceStep(min, max);

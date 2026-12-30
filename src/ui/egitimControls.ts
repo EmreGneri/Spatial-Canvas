@@ -1,4 +1,4 @@
-import { kameraMerkezi, yorunge, type GsKamera } from '../engine/reconstruction/egitim3dgs.ts';
+import { bakanKamera, kameraMerkezi, yorunge, type GsKamera } from '../engine/reconstruction/egitim3dgs.ts';
 import { aciklik, erisilebilirAlan, serbestAdim, type BosAlan } from '../engine/reconstruction/bosAlan.ts';
 
 /** Use a non-passive listener so zooming the training canvas never scrolls the page. */
@@ -35,6 +35,17 @@ export function flyAxes(keys: ReadonlySet<string>): FlyAxes {
   return { forward: axis('KeyW', 'KeyS'), right: axis('KeyD', 'KeyA'), vertical: axis('KeyE', 'KeyQ') };
 }
 
+/** Seconds in which the walk reaches most of a new speed; also how long it takes to stop. */
+const FLY_YUMUSAMA = 0.12;
+
+/** Next velocity from the held keys: eased, so starting and stopping do not jerk. 1 = normal speed. */
+export function flyHizi(v: FlyAxes, axes: FlyAxes, boost: number, dt: number): FlyAxes {
+  const o = boost / Math.max(1, Math.hypot(axes.forward, axes.right, axes.vertical));
+  const k = 1 - Math.exp(-dt / FLY_YUMUSAMA);
+  const yakin = (a: number, b: number) => { const n = a + (b * o - a) * k; return Math.abs(n) < 0.01 && b === 0 ? 0 : n; };
+  return { forward: yakin(v.forward, axes.forward), right: yakin(v.right, axes.right), vertical: yakin(v.vertical, axes.vertical) };
+}
+
 /**
  * Free-fly bound: the training-camera volume. Outside it the splat has no
  * photographic evidence and degrades to fog and floaters (measured on the
@@ -62,6 +73,11 @@ export const YOL_PAY = 0.06;
  *  Pixabay 29721 has path length / distance 1.06;
  *  body sway of a few cm at a subject 1-3 m away stays under 0.05. */
 export const YOL_MIN = 0.2;
+
+/** Bound for a scene whose capture is unknown: a ball around its middle. */
+export function kureSiniri(pivot: Vec3, yaricap: number): FlySiniri {
+  return { ucgenler: [[pivot, pivot, pivot]], pay: yaricap, olcek: yaricap / 4, pivot: null };
+}
 
 export function flySiniri(kameralar: Vec3[], pivot: Vec3, tur: CekimTuru = 'yorunge'): FlySiniri {
   if (tur === 'yol' && kameralar.length >= 2) {
@@ -114,17 +130,6 @@ export function cekimTuru(pozlar: readonly Poz[], pivot: Vec3): CekimTuru {
   kos.sort((a, b) => a - b);
   const med = kos[(kos.length - 1) >> 1];
   return med > 0.8 ? 'yol' : med < 0.5 ? 'yorunge' : 'karma';
-}
-
-/** Level camera at `C` looking along `f` (horizon perpendicular to `yukari`),
- *  with `taban`'s intrinsics. */
-function bakanKamera(taban: GsKamera, C: Vec3, f: Vec3, yukari: Vec3): GsKamera {
-  const birim = (v: Vec3): Vec3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
-  const z = birim(f);
-  const x = birim(dis([-yukari[0], -yukari[1], -yukari[2]], z));
-  const y = dis(z, x);
-  const R = [...x, ...y, ...z];
-  return { ...taban, R, t: [0, 1, 2].map((r) => -(R[r * 3] * C[0] + R[r * 3 + 1] * C[1] + R[r * 3 + 2] * C[2])) };
 }
 
 /**
@@ -246,17 +251,27 @@ export function bosAlanSiniri(
  * instead (`serbestAdim`): the centre may reach `next` only through voxels
  * that are `'bos'` with clearance ≥ `bos.yaricap`, sliding along the nearest
  * such surface otherwise (`sinir` is then unused, but still required so
- * callers do not need to special-case the switch).
+ * callers do not need to special-case the switch). `gozHizasi` keeps the height: forward and right follow the
+ * ground, so looking down while walking does not sink the camera.
  */
 export function flyStep(
-  k: GsKamera, axes: FlyAxes, distance: number, sinir: FlySiniri, up: Vec3, bos?: BosAlanSiniri,
+  k: GsKamera, axes: FlyAxes, distance: number, sinir: FlySiniri, up: Vec3, bos?: BosAlanSiniri, gozHizasi = false,
 ): GsKamera {
   const len = Math.hypot(axes.forward, axes.right, axes.vertical);
   if (!(len > 0) || !(distance > 0)) return k;
   const s = distance / len;
   const C = kameraMerkezi(k);
+  const satir = (r: number): Vec3 => {
+    const v: Vec3 = [k.R[r], k.R[r + 1], k.R[r + 2]];
+    if (!gozHizasi) return v;
+    const d = ic(v, up) / ic(up, up);
+    const yatay: Vec3 = [v[0] - d * up[0], v[1] - d * up[1], v[2] - d * up[2]];
+    const l = Math.hypot(...yatay);
+    return l > 1e-3 ? [yatay[0] / l, yatay[1] / l, yatay[2] / l] : v; // straight up or down: no level direction
+  };
+  const ileri = satir(6), sag = satir(0);
   const next = [0, 1, 2].map((i) =>
-    C[i] + s * (axes.forward * k.R[6 + i] + axes.right * k.R[i] + axes.vertical * up[i])) as Vec3;
+    C[i] + s * (axes.forward * ileri[i] + axes.right * sag[i] + axes.vertical * up[i])) as Vec3;
   let C2: Vec3;
   if (bos) {
     C2 = serbestAdim(bos.alan, bos.aciklik, C, next, bos.yaricap, bos.erisilebilir);
@@ -275,9 +290,9 @@ export function flyStep(
  *  back to the broader camera volume after a blocked grid step would bypass
  *  unknown or occupied voxels. */
 export function flyStepBirlesik(
-  k: GsKamera, axes: FlyAxes, distance: number, sinir: FlySiniri, up: Vec3, bos?: BosAlanSiniri,
+  k: GsKamera, axes: FlyAxes, distance: number, sinir: FlySiniri, up: Vec3, bos?: BosAlanSiniri, gozHizasi = false,
 ): GsKamera {
-  return flyStep(k, axes, distance, sinir, up, bos);
+  return flyStep(k, axes, distance, sinir, up, bos, gozHizasi);
 }
 
 /** FPS look: orbit around the camera's own centre; pitch that would pass `limit` or flip the view is dropped. */

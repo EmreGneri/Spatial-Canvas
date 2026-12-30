@@ -51,6 +51,16 @@ export const TORN_GLSL = /* glsl */ `
   }
 `;
 
+/** `lightDirection()`: uLightDir, swung around the view axis by uLightMotion; at 0 exactly uLightDir. */
+export const LIGHT_DIRECTION_GLSL = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform float uLightMotion, uTime;
+  vec3 lightDirection() {
+    float angle = uLightMotion * 2.2 * sin(uTime * 0.8), c = cos(angle), s = sin(angle);
+    return normalize(vec3(mat2(c, s, -s, c) * uLightDir.xy, uLightDir.z));
+  }
+`;
+
 // The shell of an unseparated photo covers the whole source, so it can show the photo itself
 // instead of the 512² colour grid of the particles.
 export const SHELL_DETAIL_GLSL = /* glsl */ `

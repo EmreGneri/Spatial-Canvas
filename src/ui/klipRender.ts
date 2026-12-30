@@ -313,19 +313,28 @@ export async function klipRenderEt(
     { durationSec: secim.sureSn, includesRenderAndEncoding: true });
 }
 
+/**
+ * Camera over one loop, t in [0, 1): the recorded walk there and back, or a swing inside the captured arc.
+ * The clip and the live tour share it. `ev` = first camera; `ev`'s lens is kept.
+ */
+export function klipKameraYolu(e: Egitim, ev: GsKamera, tur: DeformChoice): (t: number) => GsKamera {
+  if (cekimTuru(e.pozlar, e.pivot) === 'yol') {
+    const { olcek } = flySiniri(e.kameralar, e.pivot, 'yol');
+    return (t) => yolKlipKamerasi(e.pozlar, e.yukari, olcek, tur, t);
+  }
+  const yay = yayOrtasi(e.kameralar, e.pivot, e.yukari, kameraMerkezi(ev));
+  const taban = yorunge(ev, e.pivot, e.yukari, yay.aci, 0);
+  return (t) => klipKamerasi(taban, e.pivot, e.yukari, kameraYolu(tur, t, yay.salinim));
+}
+
 async function renderKlip(
   e: Egitim, ev: GsKamera, secim: KlipSecimi,
   ilerleme: (oran: number) => void, signal?: AbortSignal,
 ): Promise<{ blob: Blob; kap: 'mp4' | 'webm'; kareSayisi: number }> {
   const { w, h } = klipBoyutu(secim.oran);
   const n = kareSayisi(secim.sureSn);
-  const yol = cekimTuru(e.pozlar, e.pivot) === 'yol';
-  const olcek = yol ? flySiniri(e.kameralar, e.pivot, 'yol').olcek : 0;
-  const yay = yayOrtasi(e.kameralar, e.pivot, e.yukari, kameraMerkezi(ev));
-  const taban = kadrajKamerasi(yorunge(ev, e.pivot, e.yukari, yay.aci, 0), w, h);
-  const kamera = (t: number) => yol
-    ? kadrajKamerasi(yolKlipKamerasi(e.pozlar, e.yukari, olcek, secim.tur, t), w, h)
-    : klipKamerasi(taban, e.pivot, e.yukari, kameraYolu(secim.tur, t, yay.salinim));
+  const yolu = klipKameraYolu(e, ev, secim.tur);
+  const kamera = (t: number) => kadrajKamerasi(yolu(t), w, h);
   const ara = document.createElement('canvas');
   ara.width = w;
   ara.height = h;

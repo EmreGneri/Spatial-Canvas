@@ -1,30 +1,44 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  egitimBaslat, kameraMerkezi, yorunge, type Egitim, type EgitimMetrik,
+  egitimBaslat, kameraMerkezi, sahneAc, yorunge, type Egitim, type EgitimMetrik,
 } from '../engine/reconstruction/egitim3dgs';
+import { SAHNE_DOSYASI } from '../engine/reconstruction/sahneDosyasi';
 import {
-  bindWheelZoom, boundedZoomFactor, bosAlanSiniri, cekimTuru, flyAxes, flySiniri, flyStepBirlesik, lookAround,
-  type BosAlanSiniri, type CekimTuru,
+  bindWheelZoom, boundedZoomFactor, bosAlanSiniri, cekimTuru, flyAxes, flyHizi, flySiniri, flyStepBirlesik,
+  kureSiniri, lookAround, type BosAlanSiniri, type CekimTuru,
 } from './egitimControls';
+import { cizimBoyutu, hareketOrani } from './cizimOlcusu';
 import { aciklikAt, durum, vokselIndeksi } from '../engine/reconstruction/bosAlan';
 import { egitimGpuHint } from './egitimGpuHint';
 import { ayarOzeti, egitimOnKontrol, type OnKontrol } from './egitimOnKontrol';
 import { cekimKaliteNotlari, cekimNotlari, type CekimNotu } from './cekimNotlari';
 import { kunyeMetni, PAYLASIM_KLIP_SN } from './paylasim';
-import { deformAyari, deformGostergesi, klipRenderEt, type DeformChoice, type KlipOrani } from './klipRender';
+import {
+  deformAyari, deformGostergesi, klipKameraYolu, klipRenderEt, type DeformChoice, type KlipOrani,
+} from './klipRender';
 import { SplatTemizleme } from './SplatTemizleme';
 import { egitimKaynagi, type TemizlemeKaynagi } from './temizlemeKaynagi';
 import { ayarSec, type EgitimAyari } from '../engine/reconstruction/egitim3dgs';
 import { kenarDurum } from './tema';
 
+/** One loop of the live tour, ms: a recorded walk there and back, or a swing around the subject. */
+const TUR_YOL_MS = 24_000, TUR_YAY_MS = 16_000;
+/** Movement keys for touch screens: arrow, key it holds, spoken name. */
+const DOKUNMA_TUSLARI = [
+  ['↑', 'KeyW', 'ileri'], ['←', 'KeyA', 'sola'], ['↓', 'KeyS', 'geri'], ['→', 'KeyD', 'sağa'],
+] as const;
+
 /**
  * The splat.js training view overlays the engine canvas. Training starts
  * after the preflight choice; unmount releases the GPU session. The training
  * rasterizer renders its own scene, independent of the engine's render modes.
+ * A saved scene (`.ply` / `.splat`) opens in the same view, without preflight or training.
  */
-export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
+export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
   dosya: File;
   onKapat(): void;
+  /** Extra controls at the end of the strip; on desktop this view covers the app's own bar. */
+  ek?: ReactNode;
   say(m: string): void;
   /**
    * İlerleme ÜST KATMANA da verilir: grafik transport şeridinin altında,
@@ -44,7 +58,14 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
   const ucusRef = useRef(false);
   ucusRef.current = ucus;
   const heldKeys = useRef(new Set<string>());
-  const [started, setStarted] = useState(false);
+  /** Walk at a constant height: W follows the ground, not the view. */
+  const [gozHizasi, setGozHizasi] = useState(false);
+  const gozHizasiRef = useRef(false);
+  gozHizasiRef.current = gozHizasi;
+  /** The camera travels by itself until the user takes over. */
+  const [tur, setTur] = useState(false);
+  const dosyadan = SAHNE_DOSYASI.test(dosya.name);
+  const [started, setStarted] = useState(dosyadan);
   const [subjectOnly, setSubjectOnly] = useState(false);
   const [gezilebilir, setGezilebilir] = useState(false);
   const bosSiniriRef = useRef<BosAlanSiniri | null>(null);
@@ -52,6 +73,10 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
   const [asama, setAsama] = useState('başlıyor');
   const [metrik, setMetrik] = useState<EgitimMetrik | null>(null);
   const [bitti, setBitti] = useState(false);
+  const bittiRef = useRef(false);
+  bittiRef.current = bitti;
+  /** Size of the scene opened from a file; null after training, where the metric has it. */
+  const [acilanSayi, setAcilanSayi] = useState<number | null>(null);
   const [hata, setHata] = useState<string | null>(null);
   const [plyBusy, setPlyBusy] = useState(false);
   /**
@@ -71,6 +96,9 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
   // Off by default in normal viewing; the offline clip renderer turns it on
   // for the clip by calling `Egitim.fade` directly, then restores this value.
   const [fadeOn, setFadeOn] = useState(false);
+  /** Hard round discs instead of soft Gaussians. */
+  const [diskAcik, setDiskAcik] = useState(false);
+  const [diskBoyu, setDiskBoyu] = useState(1);
   /** Z1 — paylaşım klibi render ilerlemesi (0..1); null = render yok. */
   const [klipIlerleme, setKlipIlerleme] = useState<number | null>(null);
   const [klipOrani, setKlipOrani] = useState<KlipOrani>('16:9');
@@ -160,7 +188,40 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     let iptal = false;
     const controller = new AbortController();
     const t0 = performance.now();
-    egitimBaslat(dosya, canvasRef.current!, {
+    /** First view and the distance the wheel zoom is measured from. */
+    const evKamerasi = (e: Egitim) => {
+      homeCameraRef.current = e.kamera;
+      const center = kameraMerkezi(e.kamera);
+      homeDistanceRef.current = Math.hypot(...center.map((value, i) => value - e.pivot[i]));
+    };
+    const yuruyerekBasla = (e: Egitim) => {
+      e.kameraAyarla(e.pozlar[(e.pozlar.length - 1) >> 1]);
+      setGozHizasi(true);
+      setUcus(true);
+    };
+    if (dosyadan) sahneAc(dosya, canvasRef.current!, {
+      asama: (m) => { if (!iptal) setAsama(m); },
+      hata: (e) => { if (!iptal) setHata(e.message); },
+    }, controller.signal).then((e) => {
+      if (iptal) { e.kapat(); return; }
+      egitimRef.current = e;
+      const { n, toplam, renkAzaldi, yukariDegistir } = e.acilan!;
+      cekimTuruRef.current = cekimTuru(e.pozlar, e.pivot);
+      if (cekimTuruRef.current === 'yol') yuruyerekBasla(e);
+      setGozHizasi(cekimTuruRef.current === 'yol' || yukariDegistir !== null);
+      evKamerasi(e);
+      setGezinmeNotu([
+        ...(toplam > n ? [`Bu ekran kartı için ${toplam.toLocaleString('tr-TR')} Gaussian'ın en görünür ${n.toLocaleString('tr-TR')} tanesi çiziliyor.`] : []),
+        ...(renkAzaldi ? ['Açıya göre değişen renk, belleğe sığması için sadeleştirildi.'] : []),
+        ...(yukariDegistir ? ['Dosyada çekim bilgisi yok: yukarı yönü ve ilk görünüm tahmin.'] : []),
+      ].join(' ') || null);
+      setAcilanSayi(n);
+      setBitti(true);
+      sayRef.current(`3D sahne açıldı · ${dosya.name} · ${n.toLocaleString('tr-TR')} Gaussian`);
+    }).catch((e: unknown) => {
+      if (!iptal) setHata(e instanceof Error ? e.message : String(e));
+    });
+    else egitimBaslat(dosya, canvasRef.current!, {
       ayar: (selected) => {
         if (iptal) return;
         hedefIterRef.current = selected.maxIters;
@@ -204,10 +265,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
           && merkezIndeksi >= 0 && bosSiniri.erisilebilir?.[merkezIndeksi] === 1;
         if (baslangicGuvenli) {
           bosSiniriRef.current = bosSiniri;
-          if (cekimTuruRef.current === 'yol') {
-            e.kameraAyarla(yurumeKamerasi);
-            setUcus(true);
-          }
+          if (cekimTuruRef.current === 'yol') yuruyerekBasla(e);
           setGezinmeNotu(`Deneysel gezinme · ${guven.alignedFrames} kare · bilinmeyen hacim %${(guven.unknownVoxelRatio * 100).toFixed(0)} · en kötü hizalama artığı %${(guven.worstRelativeFitRmse * 100).toFixed(1)} · taban/derinlik ${guven.baselineRatio.toFixed(2)}. İnce/görülmeyen engelleri algılayamaz; çarpışma garantisi değildir.`);
         } else {
           bosSiniriRef.current = null;
@@ -222,10 +280,10 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
       } else {
         bosSiniriRef.current = null;
         setGezinmeNotu(null);
+        // No depth grid was asked for: the walk stays within a small margin of the recorded line.
+        if (cekimTuruRef.current === 'yol') yuruyerekBasla(e);
       }
-      homeCameraRef.current = e.kamera;
-      const center = kameraMerkezi(e.kamera);
-      homeDistanceRef.current = Math.hypot(...center.map((value, i) => value - e.pivot[i]));
+      evKamerasi(e);
     }).catch((e: unknown) => {
       if (!iptal) setHata(e instanceof Error ? e.message : String(e));
     });
@@ -235,6 +293,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
       egitimRef.current?.kapat();
       egitimRef.current = null;
       bosSiniriRef.current = null;
+      setTur(false);
       setGezinmeNotu(null);
       setKaliteNot([]);
       // Oturum kapanınca temizleme jetonları geçersizleşir (Emre'nin kaydı:
@@ -246,7 +305,44 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
       // Seri bu oturuma aittir: yeni deneme eskisinin eğrisi üstüne çizmesin.
       ilerlemeRef.current?.(null, 0);
     };
-  }, [dosya, started, subjectOnly, gezilebilir]);
+  }, [dosya, dosyadan, started, subjectOnly, gezilebilir]);
+
+  // ── drawing size: every screen pixel at rest, as many as the GPU keeps up with while moving ──
+  const cizim = useRef({ oran: 1, hareketli: false, zaman: 0 });
+  function boyutla() {
+    const e = egitimRef.current, canvas = canvasRef.current, ev = homeCameraRef.current;
+    if (!e || !ev || !canvas?.clientWidth || !canvas.clientHeight) return;
+    // Walking fills the panel; orbiting keeps the picture shape the cameras actually saw.
+    const { w, h } = cizimBoyutu(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1,
+      ucusRef.current || e.acilan?.yukariDegistir ? null : ev, cizim.current.hareketli ? cizim.current.oran : 1);
+    e.boyutla(w, h);
+  }
+  async function netlestir() {
+    const c = cizim.current, e = egitimRef.current, canvas = canvasRef.current;
+    if (!e || !canvas || !bittiRef.current) return;
+    c.hareketli = false;
+    boyutla();
+    const ms = await e.cizimSuresi().catch(() => 0);
+    if (!c.hareketli && ms > 0) c.oran = hareketOrani(ms, Math.max(canvas.width, canvas.height));
+  }
+  /** Every camera move the user makes goes through here. */
+  function kamerayi(k: Egitim['kamera']) {
+    egitimRef.current?.kameraAyarla(k);
+    if (!bittiRef.current) return; // training keeps its small picture: each view render costs iterations
+    const c = cizim.current;
+    if (!c.hareketli) { c.hareketli = true; if (c.oran < 1) boyutla(); }
+    clearTimeout(c.zaman);
+    c.zaman = window.setTimeout(() => void netlestir(), 150);
+  }
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!bitti || !canvas) return;
+    const c = cizim.current;
+    // Observing also reports the size right away, so this draws the first sharp picture too.
+    const izle = new ResizeObserver(() => void netlestir());
+    izle.observe(canvas);
+    return () => { izle.disconnect(); clearTimeout(c.zaman); c.hareketli = false; };
+  }, [bitti, ucus]);
 
   // Sürükle = yörünge. 1000 px ≈ 180°: videolar tipik olarak dar bir yay
   // çeker, eğitim görüntülerinin dışı bulanıktır — hassas döndürme orada kalır.
@@ -254,11 +350,13 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
   const dondur = (yaw: number, pitch: number, yakin = 1) => {
     const e = egitimRef.current;
     if (!e) return;
-    e.kameraAyarla(ucusRef.current
+    setTur(false);
+    kamerayi(ucusRef.current
       ? lookAround(e.kamera, e.yukari, yaw, pitch)
       : yorunge(e.kamera, e.pivot, e.yukari, yaw, pitch, yakin));
   };
-  const ucusSiniri = (e: Egitim) => flySiniri(e.kameralar, e.pivot, cekimTuruRef.current);
+  const ucusSiniri = (e: Egitim) => e.serbestAlan
+    ? kureSiniri(e.pivot, e.serbestAlan) : flySiniri(e.kameralar, e.pivot, cekimTuruRef.current);
   const aktifBosSiniri = (e: Egitim) => {
     // Keep the grid authoritative even if the current camera is already in
     // unknown space: serbestAdim then fails closed instead of using the wider
@@ -273,18 +371,19 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     return bindWheelZoom(canvas, (factor) => {
       const e = egitimRef.current;
       if (!e) return;
+      setTur(false);
       if (ucusRef.current) {
         // Orbit zoom toward a pivot the camera may no longer face would feel
         // random; in free-fly the wheel dollies along the view instead.
         const sinir = ucusSiniri(e);
-        e.kameraAyarla(flyStepBirlesik(e.kamera, { forward: factor < 1 ? 1 : -1, right: 0, vertical: 0 },
-          Math.abs(Math.log(factor)) * sinir.olcek * 0.2, sinir, e.yukari, aktifBosSiniri(e)));
+        kamerayi(flyStepBirlesik(e.kamera, { forward: factor < 1 ? 1 : -1, right: 0, vertical: 0 },
+          Math.abs(Math.log(factor)) * sinir.olcek * 0.2, sinir, e.yukari, aktifBosSiniri(e), gozHizasiRef.current));
         return;
       }
       const center = kameraMerkezi(e.kamera);
       const distance = Math.hypot(...center.map((value, i) => value - e.pivot[i]));
       const bounded = boundedZoomFactor(distance, homeDistanceRef.current, factor);
-      e.kameraAyarla(yorunge(e.kamera, e.pivot, e.yukari, 0, 0, bounded));
+      kamerayi(yorunge(e.kamera, e.pivot, e.yukari, 0, 0, bounded));
     });
   }, [started]);
 
@@ -292,27 +391,61 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     if (!ucus) return;
     const keys = heldKeys.current;
     let last = performance.now();
+    let hiz = { forward: 0, right: 0, vertical: 0 };
     let frame = requestAnimationFrame(function tick(now) {
       // Clamp dt so a backgrounded tab does not teleport the camera on return.
-      const dt = Math.min(0.1, (now - last) / 1000);
+      const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const e = egitimRef.current;
       const axes = flyAxes(keys);
-      if (e && (axes.forward || axes.right || axes.vertical)) {
+      if (axes.forward || axes.right || axes.vertical) setTur(false);
+      hiz = flyHizi(hiz, axes, keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1, dt);
+      const boy = Math.hypot(hiz.forward, hiz.right, hiz.vertical);
+      if (e && boy > 0) {
         const sinir = ucusSiniri(e);
-        const boost = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 3 : 1;
-        e.kameraAyarla(flyStepBirlesik(e.kamera, axes, sinir.olcek * 0.5 * boost * dt,
-          sinir, e.yukari, aktifBosSiniri(e)));
+        kamerayi(flyStepBirlesik(e.kamera, hiz, sinir.olcek * 0.5 * boy * dt,
+          sinir, e.yukari, aktifBosSiniri(e), gozHizasiRef.current));
       }
       frame = requestAnimationFrame(tick);
     });
     return () => { cancelAnimationFrame(frame); keys.clear(); };
   }, [ucus]);
 
+  // Entering or leaving full screen leaves the focus on its button; the walking keys need the canvas.
+  useEffect(() => {
+    const odakla = () => canvasRef.current?.focus();
+    document.addEventListener('fullscreenchange', odakla);
+    return () => document.removeEventListener('fullscreenchange', odakla);
+  }, []);
+
+  useEffect(() => {
+    const e = egitimRef.current, ev = homeCameraRef.current;
+    if (!tur || !e || !ev) return;
+    const yol = cekimTuruRef.current === 'yol';
+    const sure = yol ? TUR_YOL_MS : TUR_YAY_MS;
+    const kamera = klipKameraYolu(e, ev, 'yok');
+    // A walk starts in the middle of the recorded line, where the first view stands.
+    const t0 = performance.now() - (yol ? sure / 4 : 0);
+    let frame = requestAnimationFrame(function tick(now) {
+      kamerayi(kamera((Math.max(0, now - t0) / sure) % 1));
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [tur]);
+
   function gorunumuSifirla() {
-    const e = egitimRef.current;
     heldKeys.current.clear();
-    if (e && homeCameraRef.current) e.kameraAyarla(homeCameraRef.current);
+    setTur(false);
+    if (homeCameraRef.current) kamerayi(homeCameraRef.current);
+  }
+
+  function yukariyiDegistir() {
+    const e = egitimRef.current;
+    if (!e?.acilan?.yukariDegistir) return;
+    setTur(false);
+    e.acilan.yukariDegistir();
+    homeCameraRef.current = e.pozlar[e.pozlar.length >> 1];
+    kamerayi(homeCameraRef.current);
   }
 
   /**
@@ -327,6 +460,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     const ev = homeCameraRef.current;
     if (!e || !ev || klipIlerleme !== null || bendBusy) return;
     const iptal = new AbortController();
+    setTur(false);
     klipIptal.current = iptal;
     setKlipIlerleme(0);
     setBendBusy(true);
@@ -345,7 +479,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
       const kunye = kunyeMetni({
         surum: __APP_VERSION__,
         dosyaAdi: dosya.name,
-        splats: metrik?.splats ?? null,
+        splats: metrik?.splats ?? acilanSayi,
         psnr: metrik?.psnrHold ?? null,
         gpu: onAyar?.gpu ?? null,
         sureSn: sureRef.current,
@@ -407,6 +541,10 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
       setTemizleAcik(false);
       setBendStrength(0);
       setFadeOn(false);
+      setDiskAcik(false);
+      setTur(false);
+      const ev = homeCameraRef.current;
+      if (ev) e.boyutla(ev.w, ev.h); // back to the small training picture
       hedefIterRef.current = target;
       setGpu((current) => current ? { ...current, iter: target } : current);
       setBitti(false);
@@ -418,15 +556,15 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     }
   }
 
-  async function applyBend(strength: number, direction: DeformChoice) {
+  /** One effect write at a time; `kaydet` updates the controls once the scene really changed. */
+  async function etkiUygula(yaz: (e: Egitim) => Promise<void>, kaydet: () => void) {
     const e = egitimRef.current;
     if (!e || bendBusy) return;
     setBendBusy(true);
     const slow = window.setTimeout(() => setBendSlow(true), 400);
     try {
-      await e.deform(deformAyari(direction, strength));
-      setBendStrength(direction === 'yok' ? 0 : strength);
-      setDeformChoice(direction);
+      await yaz(e);
+      kaydet();
       setHata(null);
     } catch (error) {
       setHata(error instanceof Error ? error.message : String(error));
@@ -437,29 +575,21 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
     }
   }
 
-  async function applyFade(enabled: boolean) {
-    const e = egitimRef.current;
-    if (!e || bendBusy) return;
-    setBendBusy(true);
-    const slow = window.setTimeout(() => setBendSlow(true), 400);
-    try {
-      await e.fade(enabled);
-      setFadeOn(enabled);
-      setHata(null);
-    } catch (error) {
-      setHata(error instanceof Error ? error.message : String(error));
-    } finally {
-      clearTimeout(slow);
-      setBendSlow(false);
-      setBendBusy(false);
-    }
-  }
+  const applyBend = (strength: number, direction: DeformChoice) => etkiUygula(
+    (e) => e.deform(deformAyari(direction, strength)),
+    () => { setBendStrength(direction === 'yok' ? 0 : strength); setDeformChoice(direction); },
+  );
+  const applyFade = (enabled: boolean) => etkiUygula((e) => e.fade(enabled), () => setFadeOn(enabled));
+  const applyDisk = (enabled: boolean, size: number) => etkiUygula(
+    (e) => e.disk(enabled ? size : 0),
+    () => { setDiskAcik(enabled); setDiskBoyu(size); },
+  );
 
   const yuzde = metrik && gpu ? Math.min(100, (metrik.iter / gpu.iter) * 100) : 0;
   const gpuHint = gpu ? egitimGpuHint(gpu.ad, gpu.entegre, navigator.userAgent) : null;
 
   if (!started) return (
-    <div style={{ ...kaplama, display: 'grid', placeItems: 'center' }}>
+    <div className="sahne-cizimi" style={{ ...kaplama, display: 'grid', placeItems: 'center', gridTemplateRows: 'minmax(0, 1fr)' }}>
       <div style={onAyarlama}>
         <strong>3D eğit</strong>
         <p>{dosya.name}</p>
@@ -519,7 +649,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
   );
 
   return (
-    <div style={kaplama}>
+    <div className="sahne-cizimi egitim-sahnesi" style={kaplama}>
       <canvas
         ref={canvasRef}
         width={960}
@@ -554,7 +684,9 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
           {hata
             ? <b style={{ color: '#e66' }}>HATA: {hata}</b>
             : bitti
-              ? `bitti · ${metrik?.splats.toLocaleString('tr-TR')} Gaussian · test ${subjectOnly ? 'özne ' : ''}PSNR ${metrik?.psnrHold?.toFixed(1) ?? '?'} · ${ucus ? 'WASD gez · Q/E alçal/yüksel · Shift hızlı · sürükle = bak' : 'sürükle = döndür'}`
+              ? `${dosyadan
+                ? `${acilanSayi?.toLocaleString('tr-TR')} Gaussian`
+                : `bitti · ${metrik?.splats.toLocaleString('tr-TR')} Gaussian · test ${subjectOnly ? 'özne ' : ''}PSNR ${metrik?.psnrHold?.toFixed(1) ?? '?'}`} · ${ucus ? 'WASD gez · Q/E alçal/yüksel · Shift hızlı · sürükle = bak' : 'sürükle = döndür'}`
               : metrik
                 ? `eğitim ${metrik.iter}/${gpu?.iter} · ${metrik.itersPerSec} iter/sn · ${metrik.splats.toLocaleString('tr-TR')} Gaussian`
                 : asama}
@@ -568,17 +700,43 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
         <button
           style={dugme}
           aria-pressed={ucus}
-          title={bosSiniriRef.current ? 'Deneysel boş alan sınırı içinde WASD gezinme' : 'Serbest gezinme için güvenilir boş alan hazır değil; yörünge modu kullanılabilir'}
+          title={bosSiniriRef.current ? 'Deneysel boş alan sınırı içinde WASD gezinme'
+            : gezilebilir ? 'Serbest gezinme için güvenilir boş alan hazır değil; yörünge modu kullanılabilir'
+              : 'W A S D ile yürü, sürükleyerek etrafa bak; çekimin gezdiği alanın çevresinde kalırsın'}
           disabled={!ucus && gezilebilir && !bosSiniriRef.current}
           onClick={() => {
             if (!ucus && gezilebilir && !bosSiniriRef.current) return;
+            setTur(false);
             setUcus((on) => !on); canvasRef.current?.focus();
           }}
         >
           {ucus ? 'yörüngeye dön' : 'serbest gezin (WASD)'}
         </button>
+        {ucus && (
+          <label style={kutuEtiketi} title="Açıkken W/S yere paralel gider; aşağı bakarken yere batmazsın. Q/E yine alçaltır, yükseltir">
+            <input
+              type="checkbox" style={onayKutusu} checked={gozHizasi}
+              onChange={(event) => { setGozHizasi(event.target.checked); canvasRef.current?.focus(); }}
+            />
+            göz hizası
+          </label>
+        )}
+        {bitti && (
+          <button
+            style={dugme} aria-pressed={tur} disabled={klipIlerleme !== null}
+            title="Kamera çekim yolunda kendi kendine gezer; sürükleyince ya da yürüyünce durur"
+            onClick={() => setTur((on) => !on)}
+          >
+            {tur ? 'turu durdur' : 'turu oynat'}
+          </button>
+        )}
         <button style={dugme} onClick={gorunumuSifirla}>görünümü sıfırla</button>
-        {bitti && gpu?.entegre && (
+        {bitti && egitimRef.current?.acilan?.yukariDegistir && (
+          <button style={dugme} title="Sahne yan ya da baş aşağı duruyorsa bas; sıradaki yönü dener" onClick={yukariyiDegistir}>
+            yukarı yönünü değiştir
+          </button>
+        )}
+        {bitti && !dosyadan && (
           <button style={dugme} disabled={bendBusy} onClick={devamEt} title="Aynı sahnede 4.000 iterasyon daha; kalite etkisi videoya göre değişir">
             sürdür +4.000 (deneysel)
           </button>
@@ -624,6 +782,22 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
             />
             {bendSlow ? 'uygulanıyor…' : 'arka plan saydamlaşması'}
           </label>
+        )}
+        {bitti && (
+          <label style={kutuEtiketi} title="Sahneyi yumuşak Gaussian yerine dolu, yuvarlak disklerle çizer; .ply dosyasını değiştirmez">
+            <input
+              type="checkbox" style={onayKutusu} checked={diskAcik} disabled={bendBusy || plyBusy}
+              onChange={(event) => void applyDisk(event.target.checked, diskBoyu)}
+            />
+            diskler
+          </label>
+        )}
+        {bitti && diskAcik && (
+          <input
+            type="range" min="0.4" max="2.5" step="0.1" aria-label="Disk boyu"
+            value={diskBoyu} disabled={bendBusy || plyBusy}
+            onChange={(event) => void applyDisk(true, Number(event.target.value))}
+          />
         )}
         {bitti && (
           <select
@@ -674,7 +848,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
         {/* Z2 — KURTARMA YOLU: hata sonrası tek yol "kapat" idi; kullanıcı
             videoyu yeniden seçmek zorunda kalıyordu. Şimdi aynı dosyayla ön
             ayara dönülür (oturum kapatılır, GPU serbest bırakılır). */}
-        {hata && (
+        {hata && !dosyadan && (
           <button
             style={dugme}
             title="aynı videoyla ön ayar ekranına dön ve yeniden dene"
@@ -686,6 +860,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
               setBitti(false);
               setBendStrength(0);
               setFadeOn(false);
+              setDiskAcik(false);
               setAsama('başlıyor');
               setStarted(false);
             }}
@@ -694,7 +869,39 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme }: {
           </button>
         )}
         <button style={dugme} onClick={onKapat}>kapat</button>
+        {ek}
       </div>
+      {/* The canvas stays black until the first picture; say in the middle what is going on. */}
+      {!metrik && !bitti && (
+        <div className="egitim-bekleme" role="status" style={bekleme}>
+          <strong style={{ fontSize: 16 }}>
+            {hata ? '3D sahne açılamadı' : dosyadan ? '3D sahne açılıyor' : '3D sahne hazırlanıyor'}
+          </strong>
+          <span style={hata ? { color: '#e66' } : undefined}>{hata ?? asama}</span>
+          {!hata && !dosyadan && (
+            <span style={{ color: '#aaa' }}>
+              Önce kareler seçilir, sonra kameranın yolu çözülür. İlk görüntü birkaç dakika sürebilir; bu sekmeyi açık bırak.
+            </span>
+          )}
+        </div>
+      )}
+      {ucus && (
+        <div className="yalniz-dokunma" style={dokunmaYastigi}>
+          {DOKUNMA_TUSLARI.map(([ok, tus, ad]) => (
+            <button
+              key={tus}
+              aria-label={ad}
+              style={{ ...dugme, ...(tus === 'KeyW' ? { gridColumn: 2 } : { gridRow: 2 }), fontSize: 18, padding: 0, touchAction: 'none', userSelect: 'none' }}
+              onPointerDown={(ev) => { ev.currentTarget.setPointerCapture(ev.pointerId); heldKeys.current.add(tus); }}
+              onLostPointerCapture={() => heldKeys.current.delete(tus)}
+              onMouseDown={(ev) => ev.preventDefault() /* the canvas keeps the focus; losing it releases every key */}
+              onContextMenu={(ev) => ev.preventDefault()}
+            >
+              {ok}
+            </button>
+          ))}
+        </div>
+      )}
       {temizleAcik && temizleKaynakRef.current && (
         <SplatTemizleme
           kaynak={temizleKaynakRef.current}
@@ -744,8 +951,15 @@ const cekimNotKutusu: CSSProperties = {
 };
 
 const onAyarlama: CSSProperties = {
-  width: 'min(430px, calc(100% - 32px))', padding: 24, border: '1px solid #333',
+  width: 'min(480px, calc(100% - 32px))', padding: 24, border: '1px solid #333',
   borderRadius: 8, background: '#15151d', color: '#c8c8d4', fontSize: 13,
+  // On a low screen the start button would end up outside the window: scroll inside the box instead.
+  boxSizing: 'border-box', maxHeight: 'calc(100% - 16px)', overflowY: 'auto',
+};
+const bekleme: CSSProperties = {
+  position: 'absolute', left: '50%', top: '45%', transform: 'translate(-50%, -50%)', pointerEvents: 'none',
+  width: 'min(440px, calc(100% - 32px))', boxSizing: 'border-box', padding: 16, display: 'grid', gap: 8,
+  textAlign: 'center', lineHeight: 1.5, fontSize: 13, color: '#c8c8d4', background: 'rgba(0,0,0,0.7)',
 };
 const serit: CSSProperties = {
   // `flexWrap` YOKTU: ~800 px genişlikte durum metni (flex: 1) alanı yiyor,
@@ -768,6 +982,13 @@ const dugme: CSSProperties = {
 };
 // docs/tasarim-kurallari.md: dokunma hedefleri >= 32 px (Fitts yasası).
 const dugmeBuyuk: CSSProperties = { ...dugme, minHeight: 32 };
+const kutuEtiketi: CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, minHeight: 32 };
+const onayKutusu: CSSProperties = { width: 18, height: 18 };
+/** Below the device line at the top, above the strip; 48 px targets. Hidden without a touch screen (index.css). */
+const dokunmaYastigi: CSSProperties = {
+  position: 'absolute', left: 8, top: 56, gap: 4,
+  gridTemplateColumns: 'repeat(3, 48px)', gridAutoRows: 48,
+};
 const secim: CSSProperties = {
   fontFamily: 'inherit', fontSize: 12, height: 32, minHeight: 32, padding: '0 8px',
   background: '#1a1a22', color: '#c8c8d4', border: '1px solid #333', borderRadius: 3, cursor: 'pointer',

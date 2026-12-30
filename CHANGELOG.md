@@ -3,6 +3,44 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-30 — 3D sahne: dosyadan açma, keskin çizim, yürüme; disklere derinlik ve hareketli ışık (test edilmedi)
+
+Kod okunarak yazıldı; yalnız `tsc --noEmit` ve `node --check` çalıştırıldı. Shader derlemesi, ekran görüntüsü ve hız
+ölçülmedi.
+
+- **Düzeltme:** masaüstünde 3D eğitim görünümü panellerin arkasında çiziliyordu (`zIndex: -1`); durum satırı, hata
+  mesajı ve düğmeler alt ve üst şeridin altında kalıyordu. Görünüm açıkken artık öne geçer; ilk görüntü gelene kadar
+  aşama ya da hata ekranın ortasında yazar; ön ayar kutusu alçak ekranda kendi içinde kayar.
+- **3D sahne aç…** (ve sürükle-bırak): kayıtlı `.ply` / `.splat` Gaussian sahnesi eğitim görünümünde açılır
+  (`sahneDosyasi.ts`, `sahneAc`). Eğitim sürdürülemez; kareler dosyada yoktur. Sıkıştırılmış ve metin `.ply` okunmaz.
+  En çok 2 milyon Gaussian çizilir; fazlasında en az görünenler, sığmazsa açıya bağlı renk atılır ve ekranda yazılır.
+- **Sözleşme:** `.ply indir` başlığa bir yorum satırı ekler (`comment spatial-canvas {json}`: ilk kamera, yukarı yönü,
+  pivot, en çok 64 çekim kamerası). Dosya standart 3DGS `.ply` kalır. Bu satır yoksa kameralar ve yukarı yönü tahmindir.
+- Eğitim bitince ve açılan sahnede çizim ekranın kendi pikselleriyle yapılır (en çok 2560×1440; eskiden hep 960 genişlik).
+  Hareket ederken GPU yetişmezse çözünürlük düşer, durunca geri gelir. Eğitim sürerken 960 kalır.
+- Yürüme: yumuşak hızlanma/durma, `göz hizası` (aşağı bakarken yere batmaz), yürürken görüntü paneli doldurur,
+  dokunmatikte yön düğmeleri, `turu oynat`, tam ekran.
+- **Davranış değişikliği:** ileri yürünen çekimlerde `gezilebilir` seçilmemişse de görünüm yolda ve yürüyerek açılır;
+  sınır yürünen çizginin çevresidir.
+- `diskler`: 3D sahne dolu, yuvarlak disklerle çizilir; klibe de girer, `.ply` dosyasını değiştirmez.
+- `sürdür +4.000` artık her GPU'da görünür.
+- Point Cloud: `uDiskDepth` ("yakın disk farkı", varsayılan 0,5; disk görünümünde yakın diskler büyür, uzaklar küçülür)
+  ve `uLightMotion` ("ışık hareketi", varsayılan 0; ışık görüntünün çevresinde salınır).
+- Kontrol: `scripts/verify-sahne-dosyasi.mjs` (yazıldı, çalıştırılmadı).
+
+## 2026-12-30 — Point Cloud: disk görünümü (test edilmedi)
+
+Kod okunarak yazıldı; yalnız `tsc --noEmit` çalıştırıldı. Shader derlemesi, ekran görüntüsü ve hız ölçülmedi.
+
+- Yeni ayar: `uDiskLook` ("disk görünümü", varsayılan kapalı). Kapalıyken sahneye hiçbir şey eklenmez.
+- Açıkken yumuşak bulutun yerine keskin, opak diskler çizilir; öndeki arkadakini kapatır. Dizilim eşit ama düzensiz.
+  `nokta boyutu` diskin boyutunu ve aralığını birlikte ayarlar (6 = kare yüksekliğinde 150 disk; sınırlar 45 ve 256).
+- Disklerin altında aynı yüzeyin koyu kopyası durur (doğrusal parlaklığın 0,3'ü).
+- Fotoğrafta nesne ayırma açıkken arkaya fotoğrafın öznesiz, hafif bulanık, düz hâli konur. Lens bilgisi okunan
+  (kalibre) fotoğrafta ve videoda konmaz.
+- **Sözleşme:** `ParamDef.kind` artık `'toggle'` da olabilir. Değer 0/1 sayısıdır; preset ve graf biçimi değişmedi.
+- Kontrol: `scripts/verify-disk-look.mjs` (yazıldı, çalıştırılmadı).
+
 ## 2026-12-25 — Fotoğrafta bütün modlar aynı kadrajı çizer (test edilmedi)
 
 Kod okunarak yazıldı; derleme, test, tarayıcı ve ölçüm çalıştırılmadı.

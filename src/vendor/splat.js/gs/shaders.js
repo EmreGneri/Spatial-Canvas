@@ -1150,6 +1150,18 @@ export const makeRenderSrc = (E, A, tileGrad, subgroups, mode, ssimW, ssaa, D, s
   return pvec ? projVec(s) : s;
 };
 
+// local patch (VENDORED.md 2026-12-30): the forward walk with a hard, flat disc in place of the
+// Gaussian falloff. The rim is `DISC_SIGMA` standard deviations out and fades over one pixel. A text
+// transform for a separate view pipeline: the training kernel keeps its own text.
+export const DISC_SIGMA = 2.6;
+export const discRenderSrc = (src) => {
+  const soft = 'let araw = proj[b + 7u] * proj[b + 6u] * exp(-e);';
+  if (src.split(soft).length !== 2) throw new Error('discRenderSrc: falloff line not found exactly once');
+  return src.replace(soft, `let q = sqrt(2.0 * e);
+    let rim = select(clamp((${DISC_SIGMA} - q) * length(d) / max(q, 1e-3) + 0.5, 0.0, 1.0), 1.0, q < 1.0);
+    let araw = proj[b + 7u] * proj[b + 6u] * rim;`);
+};
+
 // depth: the render kernel's depth-supervision variant is live — read and zero
 // gradP slot 14 (dL/dz of the splat centre) and add it to dL/dpc.z
 export const makeChainSrc = (AREG = 0.02, shDeg = 0, dc = 'sigmoid', statMax = false, D = 0.3, C = true, compact = false, camGrad = true, NREG = 0, NRATIO = 3, OREG = 0, depth = false) => CAM_STRUCT + /* wgsl */ `

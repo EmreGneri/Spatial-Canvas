@@ -9,7 +9,8 @@ import * as THREE from 'three';
  * satır eklemek — preset otomatik kapsar.
  *
  * Tanım: { key: uniform adı, label: UI etiketi, min/max: slider aralığı,
- *          default: ilk değer, kind: 'number' (varsayılan) | 'color' }
+ *          default: ilk değer, kind: 'number' (varsayılan) | 'color'
+ *          | 'toggle' (0/1 sayısı; arayüzde aç/kapa düğmesi) }
  */
 export interface ParamDef {
   key: string;
@@ -17,7 +18,7 @@ export interface ParamDef {
   min?: number;
   max?: number;
   default: number;
-  kind?: 'number' | 'color';
+  kind?: 'number' | 'color' | 'toggle';
 }
 
 /** Serileştirilmiş değerler: sayı doğrudan, renk '#rrggbb'. */

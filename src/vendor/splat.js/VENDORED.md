@@ -285,3 +285,17 @@ secimi), `session.js` (secenek gecisi, `depthWeight` ile ayni desen).
   degismez. Verilmezse RNG/sonuc birebir ayni (`verify-grow-region.mjs` 2/3).
   Bos havuz uyarisi `growRegion/absGrad` diye guncellendi. Olcum ve karar:
   docs/benchmarks/gezinme-entegrasyon.md (varsayilan kapali).
+
+## Kayitli sahneyi acma ve disk gorunumu (2026-12-30, test edilmedi)
+
+- 2026-12-30 `gs/trainer.js` `opts.viewOnly`: egitim ve refine kosmayacak
+  oturumda yalniz onlarin kullandigi tamponlar (gradP, gradF, adam-m, adam-v,
+  shGrad, shM, shV, refine-gather, refine-gatherRead, plan) `cap` yerine 4
+  satirlik ayrilir. Boyle bir oturumda `step`/`refine` CAGRILMAMALI. Bayrak
+  verilmezse boyutlar ayni.
+- 2026-12-30 `gs/shaders.js` `discRenderSrc` + `gs/trainer.js`
+  `setDiscView(on)`: yalniz goruntu cizimi (`encodeRaster(.., train=false)`)
+  icin, ilk kullanimda derlenen ayri boru hatti. Gauss sonumunun yerine
+  `DISC_SIGMA` (2,6) standart sapmada biten, kenari bir piksel yumusayan duz
+  disk koyar. Egitim cekirdeginin metni degismez; `exp(-e)` satiri upstream'de
+  degisirse `discRenderSrc` hata atar (`scripts/verify-sahne-dosyasi.mjs`).

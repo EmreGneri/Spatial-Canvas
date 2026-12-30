@@ -58,6 +58,11 @@ export interface PointCloudState {
   /** Gün C — bakılı oklüzyon şiddeti. Opsiyonel: hazır preset'ler yazmaz,
    *  eski kayıtlarda da yoktur; yoksa uniform'un mevcut değeri korunur. */
   uAoStrength?: number;
+  /** Opak disk görünümü, 0/1. Opsiyonel: eski kayıtlarda yoktur. */
+  uDiskLook?: number;
+  /** Yakın disklerin büyümesi ve ışığın salınımı, 0..1. Opsiyonel: eski kayıtlarda yoktur. */
+  uDiskDepth?: number;
+  uLightMotion?: number;
 }
 
 export interface AsciiState {
@@ -231,6 +236,9 @@ export function serializeRenderState(targets: RenderTargets): RenderState {
       uNormalScale: p.uNormalScale.value,
       uFresnelStrength: p.uFresnelStrength.value,
       uAoStrength: p.uAoStrength.value,
+      uDiskLook: p.uDiskLook.value,
+      uDiskDepth: p.uDiskDepth.value,
+      uLightMotion: p.uLightMotion.value,
     },
     ascii: {
       uPointSize: a.uPointSize.value,
@@ -368,6 +376,9 @@ export function applyRenderState(
     // Gün C: bakılı oklüzyon kolu (num, sayı olmayanı atlar → alanı olmayan
     // eski kayıtlarda uniform'un mevcut değeri korunur).
     num(state.points.uAoStrength, p.uAoStrength);
+    num(state.points.uDiskLook, p.uDiskLook);
+    num(state.points.uDiskDepth, p.uDiskDepth);
+    num(state.points.uLightMotion, p.uLightMotion);
   }
 
   if (state.ascii) {

@@ -46,6 +46,7 @@ import { kaynakBelirle, kaynakDinle } from './ui/presetOnizleme';
 import { modKapakCek, modKapaklariOku, modKapaklariUret } from './ui/modOnizleme';
 import { soganAcilisGerekliMi, sunumAcikMi } from './ui/sunumModu';
 import { TamEkranDugmesi } from './ui/TamEkranDugmesi';
+import { SAHNE_DOSYASI } from './engine/reconstruction/sahneDosyasi';
 import { applyRenderState, serializeRenderState } from './shaders/renderPreset';
 import { AYIRMA_KAPATMA_ORANI, HIZLI_MASKE_BUTCE_MS, HIZLI_MASKE_TUTMA_MS, hizliMaskeKullan, isNetErtelensinMi, maskeKarari, maskeKarariniVer, maskeTekParcaOrani, videoAyirmaDurumu, videoMaskeIstegi } from './ui/maskeKarari';
 import { VIDEO_BODY_DEPTH_RATIO } from './engine/reconstruction/sampler';
@@ -2255,7 +2256,18 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     }
   }
 
+  /** Kayıtlı bir 3DGS sahnesini 3D eğitimle aynı görünümde açar. */
+  function sahneDosyasiAc(file: File) {
+    if (captureRunning) { say('hızlı 3B harita sürüyor; bitince 3D sahne açılabilir'); return; }
+    teardownSource();
+    setCameraOn(false);
+    setTrackerOn(false);
+    setEgitimDosya(file);
+    say(`3D sahne açılıyor · ${file.name}`);
+  }
+
   async function handleFile(file: File) {
+    if (SAHNE_DOSYASI.test(file.name)) { sahneDosyasiAc(file); return; }
     indirmeSifirla();
     const isVideo = file.type.startsWith('video/');
     if (!isVideo && !file.type.startsWith('image/')) {
@@ -2604,6 +2616,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
    * ≤12) dört katı. Hiçbiri KALDIRILMADI — hepsi tek kapının arkasında,
    * şeridin sol ucunda, sahneye girişin olduğu yerde duruyor.
    */
+  const egitimGrafigi = egitimDosya && !SAHNE_DOSYASI.test(egitimDosya.name)
+    ? <EgitimGrafik seri={egitimSeri} hedefIter={egitimHedef} bitti={egitimBitti} /> : undefined;
+
   const kaynakKapisi = (
     <details name={tamEkran ? 'desktop-scene-source' : undefined} className="scene-footer-source">
       {/* Ekranda aynı anda TEK tam güçte komut olur. Açılışta sahne
@@ -2695,6 +2710,24 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         >
           3D eğit
         </button>}
+        {!sunum && <label
+          style={{ ...toolButton, display: 'inline-flex', alignItems: 'center' }}
+          title="kayıtlı 3DGS sahnesini aç, içinde yürü (.ply ya da .splat; sürükle-bırak da çalışır)"
+        >
+          3D sahne aç…
+          <input
+            type="file"
+            accept=".ply,.splat"
+            disabled={busy || !!egitimDosya || captureRunning}
+            className="gizli-dosya"
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.click(); } }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) sahneDosyasiAc(file);
+            }}
+          />
+        </label>}
       </div>
     </details>
   );
@@ -3051,7 +3084,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           // Tam ekran: sahne kök pencereyi doldurur, panellerin ARKASINDA.
           // Engine.resize bu konteynerin ölçüsünü okur (ResizeObserver).
           ...(tamEkran ? {
-            position: 'absolute', inset: 0, zIndex: -1, width: '100%', height: '100%',
+            // 3D eğitim/sahne görünümü öne geçer: kendi durum satırı ve düğmeleri panellerin altında kalıyordu.
+            position: 'absolute', inset: 0, zIndex: egitimDosya ? 10 : -1, width: '100%', height: '100%',
             aspectRatio: 'auto', maxHeight: 'none', borderRadius: 0, boxShadow: 'none',
             pointerEvents: 'auto',
           } as const : null),
@@ -3070,6 +3104,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             dosya={egitimDosya}
             onKapat={() => setEgitimDosya(null)}
             say={say}
+            ek={tamEkran && <>{egitimGrafigi}<TamEkranDugmesi acik={false} onClick={tamEkranGec} /></>}
             onIlerleme={(m, hedef, bittiMi) => {
               if (!m) { setEgitimSeri([]); setEgitimHedef(0); setEgitimBitti(false); return; }
               setEgitimHedef(hedef);
@@ -3154,7 +3189,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             />
           }
           desktop={tamEkran}
-          tamEkran={!egitimDosya && <TamEkranDugmesi acik={false} onClick={tamEkranGec} />}
+          tamEkran={<TamEkranDugmesi acik={false} onClick={tamEkranGec} />}
           kaynak={kaynakKapisi}
           /* DOKUNMATİKTE BAŞKA SÖZLER GEÇERLİ. Masaüstü ipucu Shift ve
              hover'dan söz ediyor; ikisi de parmakla yok, yani telefonda
@@ -3181,9 +3216,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
               <ArDugmesi engine={engine} sahneVar={!egitimDosya} say={say} />
             </>
           }
-          altSatir={egitimDosya
-            ? <EgitimGrafik seri={egitimSeri} hedefIter={egitimHedef} bitti={egitimBitti} />
-            : undefined}
+          altSatir={tamEkran ? undefined : egitimGrafigi}
         />
         </div>
       )}

@@ -4,8 +4,9 @@ import { buildHiddenSurface, hiddenShell, type HiddenSurfaceInput } from './reco
 /** Splats already cover the front view. This is their lighting on a plain surface behind them. */
 const splatLike = () => new THREE.ShaderMaterial({
   name: 'hidden-surface',
-  uniforms: {},
+  uniforms: { uHiddenPush: { value: 0 } },
   vertexShader: /* glsl */ `
+    uniform float uHiddenPush;
     varying vec2 vUv;
     varying vec3 vNormalW;
     varying float vViewDepth;
@@ -15,6 +16,10 @@ const splatLike = () => new THREE.ShaderMaterial({
       vec4 view = modelViewMatrix * vec4(position, 1.0);
       vViewDepth = -view.z;
       gl_Position = projectionMatrix * view;
+      if (uHiddenPush > 0.0) {
+        vec4 pushed = projectionMatrix * vec4(view.xy, view.z - uHiddenPush, 1.0);
+        gl_Position.z = pushed.z / pushed.w * gl_Position.w;
+      }
     }
   `,
   fragmentShader: /* glsl */ `
@@ -126,13 +131,16 @@ export function createHiddenSurface(input: HiddenMeshInput) {
   mesh.onAfterRender = (_r, _s, _c, _g, material) => { if (material !== splats && material !== points) swap(material, photo, reveal, detail); };
   return {
     mesh, torn,
-    use(mode: 'shell' | 'splat' | 'points', photo: THREE.ShaderMaterial) {
+    use(mode: 'shell' | 'splat' | 'points' | 'disk', photo: THREE.ShaderMaterial) {
+      const plain = mode === 'splat' || mode === 'disk';
       mesh.renderOrder = mode === 'points' ? 0.5 : -1;
-      mesh.material = mode === 'shell' ? photo : mode === 'splat' ? splats : points;
+      mesh.material = mode === 'shell' ? photo : plain ? splats : points;
       if (mode === 'shell') return;
+      // The discs' dark copy lies 0.06 behind the photo. Stay behind that too.
+      splats.uniforms.uHiddenPush.value = mode === 'disk' ? 0.1 : 0;
       // Shared by reference: the sliders of the photo's own material reach the estimate too.
       const u = (mesh.material as THREE.ShaderMaterial).uniforms;
-      for (const key of mode === 'splat' ? SPLAT_KEYS : POINT_KEYS) u[key] = photo.uniforms[key];
+      for (const key of plain ? SPLAT_KEYS : POINT_KEYS) u[key] = photo.uniforms[key];
       u.uHiddenColor ??= { value: color };
       u.uHiddenAspect ??= { value: input.aspect };
     },

@@ -19,8 +19,9 @@ import { siraliCiftler } from './ciftGrafigi.ts';
 import { gezinmeDerinligiHazirla, type GezinmeDerinlikKaynagi, type GezinmeGuveni } from './gezinmeDerinligi.ts';
 import { durum, type BosAlan } from './bosAlan.ts';
 import { yuzenBolgesi, yuzenleriBul, type YuzenSonucu } from './yuzenTemizleme.ts';
+import { cekimiEkle, sahneOku, sahneOlcusu, tahminiYol, YUKARI_EKSENLERI } from './sahneDosyasi.ts';
 import {
-  bendFrame, deformGaussianBuffer, fadeGaussianOpacity, isIdentityDeform, noiseAmplitudeLimit,
+  bendFrame, deformGaussianBuffer, diskGaussians, fadeGaussianOpacity, isIdentityDeform, noiseAmplitudeLimit,
   type BendDirection, type DeformSpec, type Mat3,
 } from './gaussianDeform.ts';
 
@@ -417,8 +418,8 @@ export function createGaussianBendController(
     session.trainer.device.queue.writeBuffer(session.trainer.bufParams, 0, data);
     redraw();
   };
-  let current: { spec: DeformSpec; fadeHalfLength: number } = {
-    spec: { kind: 'bend', curvature: 0 }, fadeHalfLength: Infinity,
+  let current: { spec: DeformSpec; fadeHalfLength: number; disk: number } = {
+    spec: { kind: 'bend', curvature: 0 }, fadeHalfLength: Infinity, disk: 0,
   };
   let revision = 0;
   const checkReady = () => {
@@ -433,11 +434,12 @@ export function createGaussianBendController(
     }
     return snapshot;
   };
-  const render = (base: { data: Float32Array; n: number }, spec: DeformSpec, fadeHalfLength: number) => {
+  const render = (base: { data: Float32Array; n: number }, spec: DeformSpec, fadeHalfLength: number, disk: number) => {
     const identity = isIdentityDeform(spec);
     const fadeActive = Number.isFinite(fadeHalfLength);
+    const finish = (data: Float32Array) => write(disk > 0 ? diskGaussians(data, base.n, disk) : data);
     if (identity && !fadeActive) {
-      write(base.data);
+      finish(base.data);
     } else {
       const sceneCenter = typeof center === 'function' ? center() : center;
       const local = base.data.slice();
@@ -457,7 +459,7 @@ export function createGaussianBendController(
         const offset = index * 16;
         for (let axis = 0; axis < 3; axis++) deformed[offset + axis] += sceneCenter[axis];
       }
-      write(deformed);
+      finish(deformed);
     }
   };
   return {
@@ -486,7 +488,7 @@ export function createGaussianBendController(
         const previousRevision = revision;
         // logit -20 is well below exportPlyBlob's log(1/254) dead-alpha cut.
         for (const index of selected) base.data[index * 16 + 13] = -20;
-        try { render(base, current.spec, current.fadeHalfLength); }
+        try { render(base, current.spec, current.fadeHalfLength, current.disk); }
         catch (error) {
           selected.forEach((index, i) => { base.data[index * 16 + 13] = previous[i]; });
           throw error;
@@ -500,7 +502,7 @@ export function createGaussianBendController(
           if (revision !== tokenRevision) throw new Error('Undo Gaussian edits in reverse order');
           const deleted = selected.map((index) => base.data[index * 16 + 13]);
           selected.forEach((index, i) => { base.data[index * 16 + 13] = previous[i]; });
-          try { render(base, current.spec, current.fadeHalfLength); }
+          try { render(base, current.spec, current.fadeHalfLength, current.disk); }
           catch (error) {
             selected.forEach((index, i) => { base.data[index * 16 + 13] = deleted[i]; });
             throw error;
@@ -510,19 +512,19 @@ export function createGaussianBendController(
         } };
       } finally { pending = false; }
     },
-    /** Infinity disables fade; the effects compose in one GPU write. */
-    async apply(deform: number | DeformSpec, halfLength = Infinity, frame?: Mat3, fadeHalfLength = Infinity): Promise<void> {
+    /** Infinity disables fade, `disk` 0 the discs; the effects compose in one GPU write. */
+    async apply(deform: number | DeformSpec, halfLength = Infinity, frame?: Mat3, fadeHalfLength = Infinity, disk = 0): Promise<void> {
       const spec: DeformSpec = typeof deform === 'number' ? { kind: 'bend', curvature: deform, halfLength, frame } : deform;
       const identity = isIdentityDeform(spec);
       const fadeActive = Number.isFinite(fadeHalfLength);
       if (fadeActive && !(fadeHalfLength > 0)) throw new RangeError('Fade half-length must be positive');
-      if (identity && !fadeActive && !active) return;
+      if (identity && !fadeActive && !(disk > 0) && !active) return;
       checkReady();
       pending = true;
       try {
-        render(await capture(), spec, fadeHalfLength);
-        current = { spec, fadeHalfLength };
-        active = !identity || fadeActive;
+        render(await capture(), spec, fadeHalfLength, disk);
+        current = { spec, fadeHalfLength, disk };
+        active = !identity || fadeActive || disk > 0;
       } finally { pending = false; }
     },
     /** Runs `fn` (e.g. a .ply export) against the trained BASE state, then puts
@@ -536,7 +538,7 @@ export function createGaussianBendController(
         write(base.data);
         return await fn();
       } finally {
-        try { render(base, current.spec, current.fadeHalfLength); }
+        try { render(base, current.spec, current.fadeHalfLength, current.disk); }
         finally { pending = false; }
       }
     },
@@ -545,7 +547,7 @@ export function createGaussianBendController(
       if (active && snapshot) write(snapshot.data);
       active = false;
       snapshot = null;
-      current = { spec: { kind: 'bend', curvature: 0 }, fadeHalfLength: Infinity };
+      current = { spec: { kind: 'bend', curvature: 0 }, fadeHalfLength: Infinity, disk: 0 };
     },
     dispose(): void { snapshot = null; active = false; },
   };
@@ -586,6 +588,9 @@ export interface Egitim {
    * active (one write, never compounding); an offline clip renderer can
    * call this directly to default it on without touching UI state. */
   fade(enabled: boolean): Promise<void>;
+  /** Draw the scene as hard round discs of this relative size (`diskGaussians`); 0 = soft Gaussians.
+   * Composes with deform and fade; the exported .ply is never affected. */
+  disk(size: number): Promise<void>;
   /** Read trained BASE parameters independently of active deform/fade. */
   gaussianlar(): Promise<GaussianState>;
   /** Kill BASE splats and reapply effects in one GPU write, after training.
@@ -617,7 +622,17 @@ export interface Egitim {
   pozlar: GsKamera[];
   /** Kameraların baskın yukarı ekseni (dünya). */
   yukari: Vec3;
+  /** Only the pose of `k` is used; lens and size follow the current drawing size. */
   kameraAyarla(k: GsKamera): void;
+  /** Drawing size of the interactive canvas in pixels (at most 2560×1440, either way up).
+   * The lens is always derived from the first camera (`kadrajaSigdir`), so changing size never drifts. */
+  boyutla(w: number, h: number): void;
+  /** Draws the current view once and returns how many ms the GPU took. */
+  cizimSuresi(): Promise<number>;
+  /** Radius around `pivot` in which walking is allowed when the real capture path is unknown. */
+  serbestAlan?: number;
+  /** Set when the scene came from a file (`sahneAc`) instead of a training run. */
+  acilan?: AcilanSahne;
   /** Render an arbitrary camera into CPU-readable RGBA, independent of the
    * interactive canvas. The caller awaits GPU readback before inspecting it. */
   kareCiz(k: GsKamera, hedef: CanvasRenderingContext2D): Promise<void>;
@@ -628,6 +643,16 @@ export interface Egitim {
    *  video timestamp and canvas-scale pose, sorted by `t` — lets a measurement
    *  align the reconstruction to a ground-truth path by timestamp. */
   kayitliKameralar(): { ad: string; t: number; ayrilan: boolean; kamera: GsKamera }[];
+}
+
+export interface AcilanSahne {
+  n: number;
+  /** Visible splats in the file; more than `n` when the faintest were left out. */
+  toplam: number;
+  /** View-dependent colour was reduced to fit the adapter. */
+  renkAzaldi: boolean;
+  /** Null when the file carried its own capture; otherwise turns the guessed up axis to the next one. */
+  yukariDegistir: (() => void) | null;
 }
 
 /**
@@ -681,6 +706,180 @@ export function bulanikOrani(ex: { analysis?: { blur?: boolean }[]; shot?: { sta
   const dilim = ex.shot ? a.slice(ex.shot.start, ex.shot.end + 1) : a;
   const bulanik = dilim.filter((f) => f.blur === true).length;
   return { taranan: dilim.length, bulanik, oran: dilim.length ? bulanik / dilim.length : NaN };
+}
+
+interface SahneKameralari {
+  /** First view; its lens is the one every drawing size is derived from. */
+  kamera: GsKamera;
+  pivot: Vec3;
+  kameralar: Vec3[];
+  pozlar: GsKamera[];
+  yukari: Vec3;
+}
+
+/**
+ * What a finished training run and an opened scene file share: effects, clean-up, export, camera and drawing size.
+ * `s` is the splat.js session with a trainer, `noktalar` scene points for the automatic clean-up.
+ */
+function sahneGorunumu(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  s: any, canvas: HTMLCanvasElement, bend: ReturnType<typeof createGaussianBendController>,
+  kapali: () => boolean, kameralar: SahneKameralari, noktalar: Vec3[], cekimYaz: boolean,
+) {
+  // Last-applied settings: every effect re-issues the combined controller
+  // call, since they share one snapshot and one write.
+  const noDeform: DeformSettings = { kind: 'bend', strength: 0, direction: 'yana' };
+  let currentDeform: DeformSettings = noDeform;
+  let fadeOn = false;
+  let diskSize = 0;
+  const mercek = kameralar.kamera;
+  let olcu = { w: mercek.w, h: mercek.h };
+  const uygula = () => bend.apply(
+    deformSpec(currentDeform, g.kameralar, g.pivot, g.yukari), Infinity, undefined,
+    fadeOn ? bendRegion(g.kameralar, g.pivot, 0).halfLength : Infinity, diskSize,
+  );
+  const diskYaz = (size: number) => { s.trainer?.setDiscView(size > 0); diskSize = size; };
+  const g = {
+    ...kameralar,
+    bend: (strength: number, direction: BendDirection = 'yana') => g.deform({ kind: 'bend', strength, direction }),
+    deform: (settings: DeformSettings) => applyWithFlagRollback(
+      (v) => { currentDeform = v; }, currentDeform, settings, uygula,
+    ),
+    fade: (enabled: boolean) => applyWithFlagRollback((v) => { fadeOn = v; }, fadeOn, enabled, uygula),
+    disk: (size: number) => applyWithFlagRollback(diskYaz, diskSize, size, uygula),
+    gaussianlar: () => bend.gaussianlar(),
+    temizle: (indices: readonly number[]) => bend.temizle(indices),
+    yuzenleriTemizle: async (oran = YUZEN_VOKSEL_ORANI) => {
+      const state = await bend.gaussianlar();
+      const sonuc = yuzenleriBul(state.data, state.n, yuzenBolgesi(g.kameralar, noktalar, oran));
+      return { sonuc, geri: sonuc.indeksler.length ? await bend.temizle(sonuc.indeksler) : null };
+    },
+    // The file is the scene itself, never the slider's bent/faded/disc preview.
+    plyBlob: async () => {
+      const ply: Blob = await bend.withBase(() => s.exportPlyBlob());
+      return cekimYaz ? cekimiEkle(ply, {
+        kamera: mercek, yukari: g.yukari, pivot: g.pivot,
+        yol: g.pozlar.map((p) => [...kameraMerkezi(p), p.R[6], p.R[7], p.R[8]]),
+      }) : ply;
+    },
+    kameraAyarla: (k: GsKamera) => {
+      g.kamera = { ...k, ...kadrajaSigdir(mercek, olcu.w, olcu.h) };
+      s.view.setCamera(g.kamera);
+    },
+    boyutla: (w: number, h: number) => {
+      if (kapali() || (canvas.width === w && canvas.height === h)) return;
+      canvas.width = w;
+      canvas.height = h;
+      olcu = { w, h };
+      g.kameraAyarla(g.kamera);
+      // Resizing clears the canvas: draw now, or one black frame would show.
+      s.view.renderNow();
+    },
+    cizimSuresi: async () => {
+      if (kapali()) return 0;
+      const t0 = performance.now();
+      s.view.renderNow();
+      await s.trainer.device.queue.onSubmittedWorkDone();
+      return performance.now() - t0;
+    },
+    kareCiz: async (k: GsKamera, hedef: CanvasRenderingContext2D) => {
+      if (kapali() || !s.trainer) throw new Error('Training session is closed');
+      const pixels = await s.trainer.renderViewPixels(k, 0, 0);
+      hedef.putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
+    },
+  };
+  return {
+    g,
+    /** Training is about to continue on the untouched scene. */
+    efektleriSifirla() { currentDeform = noDeform; fadeOn = false; diskYaz(0); },
+  };
+}
+
+/** Opens a saved scene (`sahneDosyasi.ts`) for viewing: walking, effects, clean-up, clip and export work as after a
+ *  training run; training cannot continue, the photographs are not in the file. */
+export async function sahneAc(
+  dosya: File, canvas: HTMLCanvasElement, olay: Pick<EgitimOlaylari, 'asama' | 'hata'>, signal?: AbortSignal,
+): Promise<Egitim> {
+  signal?.throwIfAborted();
+  if (!(navigator as unknown as { gpu?: GpuLike }).gpu) {
+    throw new Error('WebGPU yok — 3D sahne bu tarayıcıda açılamaz (Chrome/Edge gerekir)');
+  }
+  olay.asama('sahne okunuyor');
+  // @ts-expect-error vendored JS, tip dosyası yok
+  const sj = await import('../../vendor/splat.js/index.js');
+  signal?.throwIfAborted();
+  const s = sj.createSession({});
+  let closed = false;
+  const kapat = () => {
+    if (closed) return;
+    closed = true;
+    signal?.removeEventListener('abort', kapat);
+    s.dispose();
+  };
+  signal?.addEventListener('abort', kapat, { once: true });
+  s.on('event', (e: { kind: string }) => {
+    if (closed || e.kind !== 'device-lost') return;
+    olay.hata(new Error('GPU cihazı kayboldu — sahne kapandı. Sayfayı yenile.'));
+    kapat();
+  });
+  try {
+    const gpu = await s._ensureGpu();
+    const d = await sahneOku(dosya, gpu.device.limits.maxStorageBufferBindingSize,
+      (oran) => olay.asama(`sahne okunuyor %${Math.round(oran * 100)}`), signal);
+    const { cekim } = d;
+    const { pivot, uzaklik } = cekim ? { pivot: cekim.pivot, uzaklik: 0 } : sahneOlcusu(d.data, d.n);
+    olay.asama('sahne ekran kartına yükleniyor');
+    await s.seedFrom({ data: d.data, n: d.n, sh: d.sh, shK: d.shK, dc: 'sh' }, {
+      viewOnly: true,
+      // The file's opacities are final (no mip compensation), and each trainer drew with its own pixel floor.
+      trainer: { viewOnly: true, capMult: 1, maxSplats: d.n, mipComp: false, dilate: cekim ? 0.1 : 0.3 },
+    });
+    signal?.throwIfAborted();
+
+    // 50° high: wide enough to walk in, without stretched edges.
+    const kayitli: GsKamera = cekim?.kamera
+      ?? { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, 0, 0], f: 579, cx: 480, cy: 270, w: 960, h: 540 };
+    const ilk = kameraOlcekle(kayitli, canvas.width / kayitli.w);
+    canvas.height = ilk.h;
+    const yerlestir = (yukari: Vec3): SahneKameralari => {
+      const pozlar = (cekim?.yol ?? tahminiYol(pivot, uzaklik, yukari))
+        .map((p) => bakanKamera(ilk, [p[0], p[1], p[2]], [p[3], p[4], p[5]], yukari));
+      return { pivot, yukari, pozlar, kameralar: pozlar.map(kameraMerkezi),
+        kamera: cekim ? ilk : pozlar[pozlar.length >> 1] };
+    };
+    const bend = createGaussianBendController(s, () => !closed,
+      () => { if (s.view.camera) s.view.setCamera(s.view.camera); }, () => pivot);
+    const noktalar: Vec3[] = [];
+    for (let i = 0; i < d.n; i += Math.max(1, Math.floor(d.n / 5000))) {
+      noktalar.push([d.data[i * 16], d.data[i * 16 + 1], d.data[i * 16 + 2]]);
+    }
+    const { g } = sahneGorunumu(s, canvas, bend, () => closed, yerlestir(cekim?.yukari ?? YUKARI_EKSENLERI[0]),
+      noktalar, cekim !== null);
+    let eksen = 0;
+    const e: Egitim = Object.assign(g, {
+      ayar: { tier: 'quick' as const, maxFrames: 0, maxIters: 0, gpu: '', zayifGpu: false, entegreGpu: false },
+      kapat: () => { bend.dispose(); kapat(); },
+      devamEt: () => { throw new Error('Dosyadan açılan sahnede çekim kareleri yok; eğitim sürdürülemez.'); },
+      cekimKalitesi: { bulanikOran: NaN, tabanOrani: NaN, donmeDerece: NaN, taranan: 0, bulanik: 0 },
+      degerlendir: async () => [],
+      kayitliKameralar: () => [],
+      ...(cekim ? {} : { serbestAlan: 4 * uzaklik }),
+      acilan: {
+        n: d.n, toplam: d.toplam, renkAzaldi: d.shK < d.dosyaShK,
+        yukariDegistir: cekim ? null : () => {
+          eksen = (eksen + 1) % YUKARI_EKSENLERI.length;
+          Object.assign(g, yerlestir(YUKARI_EKSENLERI[eksen]));
+          g.kameraAyarla(g.kamera);
+        },
+      },
+    });
+    s.view.attach(canvas);
+    s.view.setCamera(e.kamera);
+    return e;
+  } catch (error) {
+    kapat();
+    throw error;
+  }
 }
 
 /**
@@ -951,28 +1150,28 @@ export async function egitimBaslat(
     const pivot = bakisMerkezi(s.recon.cams.filter((c: { imgIdx: number }) => !ayrilanMi(c.imgIdx)),
       medyanNokta(noktalar));
     bendPivot = pivot;
-    // Last-applied bend/fade settings: both `bend` and `fade` re-issue the
-    // combined controller call, since they share one snapshot and one write.
-    const noDeform: DeformSettings = { kind: 'bend', strength: 0, direction: 'yana' };
-    let currentDeform: DeformSettings = noDeform;
-    let fadeOn = false;
-    const applyBendAndFade = () => {
-      const spec = deformSpec(currentDeform, e.kameralar, pivot, e.yukari);
-      return bend.apply(spec, Infinity, undefined, fadeOn ? bendRegion(e.kameralar, pivot, 0).halfLength : Infinity);
-    };
+    const { g, efektleriSifirla } = sahneGorunumu(s, canvas, bend, () => closed, {
+      kamera,
+      pivot,
+      kameralar: [...s.recon.cams].filter((c: { imgIdx: number }) => !ayrilanMi(c.imgIdx))
+        .sort((a: { imgIdx: number }, b: { imgIdx: number }) => a.imgIdx - b.imgIdx).map(kameraMerkezi),
+      pozlar: [...s.trainer.camMeta as (GsKamera & { imgIdx: number })[]].filter((m) => !ayrilanMi(m.imgIdx))
+        .sort((a, b) => a.imgIdx - b.imgIdx)
+        .map((m) => kameraOlcekle(m, olcek)),
+      yukari: s._camerasUp(),
+    }, noktalar, true);
 
-    const e: Egitim = {
+    const e: Egitim = Object.assign(g, {
       ayar: secilen,
       kapat: close,
-      devamEt: (moreIters) => {
+      devamEt: (moreIters?: number) => {
         if (closed) throw new Error('Training session is closed');
         if (!complete) throw new Error('Training has not finished yet');
         // Validate first: restoreForTraining rewrites the GPU buffer, and a
         // rejected resume would leave it reset while the UI still shows the deform.
         egitimDevamEtKontrol(s, moreIters);
         bend.restoreForTraining();
-        currentDeform = noDeform;
-        fadeOn = false;
+        efektleriSifirla();
         complete = false;
         try {
           const target = egitimDevamEt(s, secilen, moreIters);
@@ -984,41 +1183,11 @@ export async function egitimBaslat(
           throw error;
         }
       },
-      bend: (strength, direction = 'yana') => e.deform({ kind: 'bend', strength, direction }),
-      deform: (settings) => applyWithFlagRollback(
-        (v) => { currentDeform = v; }, currentDeform, settings, applyBendAndFade,
-      ),
-      fade: (enabled) => applyWithFlagRollback(
-        (v) => { fadeOn = v; }, fadeOn, enabled, applyBendAndFade,
-      ),
-      gaussianlar: () => bend.gaussianlar(),
-      temizle: (indices) => bend.temizle(indices),
-      yuzenleriTemizle: async (oran = YUZEN_VOKSEL_ORANI) => {
-        const g = await bend.gaussianlar();
-        const sonuc = yuzenleriBul(g.data, g.n, yuzenBolgesi(e.kameralar, noktalar, oran));
-        return { sonuc, geri: sonuc.indeksler.length ? await bend.temizle(sonuc.indeksler) : null };
-      },
-      // The file is the trained scene, never the slider's bent/faded preview.
-      plyBlob: () => bend.withBase(() => s.exportPlyBlob()),
-      kamera,
-      pivot,
-      kameralar: [...s.recon.cams].filter((c: { imgIdx: number }) => !ayrilanMi(c.imgIdx))
-        .sort((a: { imgIdx: number }, b: { imgIdx: number }) => a.imgIdx - b.imgIdx).map(kameraMerkezi),
       ...(bosAlan ? { bosAlan } : {}),
       ...(derinlikOzeti ? { derinlikOzeti } : {}),
       ...(gezinmeGuveni ? { gezinmeGuveni } : {}),
       ...(gezinmeHazirlikHatasi ? { gezinmeHazirlikHatasi } : {}),
       cekimKalitesi,
-      pozlar: [...s.trainer.camMeta as (GsKamera & { imgIdx: number })[]].filter((m) => !ayrilanMi(m.imgIdx))
-        .sort((a, b) => a.imgIdx - b.imgIdx)
-        .map((m) => kameraOlcekle(m, olcek)),
-      yukari: s._camerasUp(),
-      kameraAyarla: (k) => { e.kamera = k; s.view.setCamera(k); },
-      kareCiz: async (k, hedef) => {
-        if (closed || !s.trainer) throw new Error('Training session is closed');
-        const pixels = await s.trainer.renderViewPixels(k, 0, 0);
-        hedef.putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
-      },
       degerlendir: async () => {
         if (closed) throw new Error('Training session is closed');
         const sonuc: { ad: string; kamera: GsKamera; psnr: number }[] = [];
@@ -1037,7 +1206,7 @@ export async function egitimBaslat(
           return { ad, t: kareZamani.get(ad) ?? NaN, ayrilan: ayrilanMi(m.imgIdx), kamera: kameraOlcekle(m, olcek) };
         }).sort((a, b) => (Number.isNaN(a.t) ? Infinity : a.t) - (Number.isNaN(b.t) ? Infinity : b.t) || 0);
       },
-    };
+    });
     signal?.throwIfAborted();
     egitimNesnesi = e;
     s.start();
@@ -1056,6 +1225,31 @@ export function kameraOlcekle(m: GsKamera, k: number): GsKamera {
     cx: m.cx * k, cy: m.cy * k,
     w: Math.round(m.w * k), h: Math.round(m.h * k),
   };
+}
+
+/**
+ * `k`'s lens for a picture of another size and shape. The whole original frame stays in view; a wider or taller shape
+ * shows more around it, up to about 90° across, because edges stretch beyond that.
+ */
+export function kadrajaSigdir(k: GsKamera, w: number, h: number): Pick<GsKamera, 'f' | 'fy' | 'cx' | 'cy' | 'w' | 'h'> {
+  const sigan = Math.min(w / k.w, h / k.h), dolan = Math.max(w / k.w, h / k.h);
+  const o = Math.max(sigan, Math.min(dolan, Math.max(w, h) / (2 * k.f)));
+  return {
+    f: k.f * o, fy: (k.fy ?? k.f) * o,
+    cx: w / 2 + (k.cx - k.w / 2) * o, cy: h / 2 + (k.cy - k.h / 2) * o, w, h,
+  };
+}
+
+/** Level camera at `C` looking along `f` (horizon perpendicular to `yukari`),
+ *  with `taban`'s intrinsics. */
+export function bakanKamera(taban: GsKamera, C: Vec3, f: Vec3, yukari: Vec3): GsKamera {
+  const birim = (v: Vec3): Vec3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+  const dis = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const z = birim(f);
+  const x = birim(dis([-yukari[0], -yukari[1], -yukari[2]], z));
+  const y = dis(z, x);
+  const R = [...x, ...y, ...z];
+  return { ...taban, R, t: [0, 1, 2].map((r) => -(R[r * 3] * C[0] + R[r * 3 + 1] * C[1] + R[r * 3 + 2] * C[2])) };
 }
 
 export function medyanNokta(pts: Vec3[]): Vec3 {

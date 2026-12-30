@@ -1,4 +1,5 @@
 import { PORTRAIT_POSITION } from './reconstruction/portraitAnatomy.ts';
+import { LIGHT_DIRECTION_GLSL } from '../shaders/sourceColor.ts';
 import * as THREE from 'three';
 
 /** At oblique angles the additive discs spread apart on slopes and stack
@@ -61,7 +62,7 @@ export function createPhotoSurface(uniforms: Record<string, THREE.IUniform>) {
     fragmentShader: /* glsl */ `
       uniform sampler2D uImageTexture, uPhotoDetail;
       uniform float uBrightness, uAoStrength, uLightStrength;
-      uniform vec3 uLightDir;
+      ${LIGHT_DIRECTION_GLSL}
       varying vec2 vUv;
       varying vec2 vGradient;
       varying float vSupport, vGain, vWeight;
@@ -70,7 +71,7 @@ export function createPhotoSurface(uniforms: Record<string, THREE.IUniform>) {
         vec3 detail = texture2D(uPhotoDetail, vUv).rgb;
         if (vSupport < 0.92) discard;
         src.rgb = mix(src.rgb, detail, 0.86 * smoothstep(0.92,1.0,vSupport));
-        vec3 light = uLightDir / max(length(uLightDir),0.0001);
+        vec3 light = lightDirection();
         vec3 normal = normalize(vec3(-vGradient, 1.0));
         float relief = clamp(dot(normal,light)-light.z,-0.22,0.22);
         float diffuse = mix(1.0, 0.5 + 0.5*(light.z + relief), uLightStrength);

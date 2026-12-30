@@ -24,6 +24,9 @@ kümesine aittir; yüklediğiniz videonun canlı kalite puanı değildir.
   SfM ve Gaussian tohumlama yeniden yapılmaz. Tek Intel iGPU / St George
   denemesinde ayrılmış kare PSNR'si 27,1 → 27,9 dB oldu (+397 sn); başka
   klip ve cihazlarda kazanç garantisi değildir.
+- **Kayıtlı 3D sahne:** `3D sahne aç…` düğmesi (ya da sürükle-bırak) bir 3DGS `.ply` / `.splat` dosyasını açar; içinde
+  WASD ile yürünür. Uygulamanın kendi `.ply` dosyası çekim yolunu da taşır; başka programın dosyasında yukarı yönü ve
+  ilk görünüm tahmindir. Henüz tarayıcıda denenmedi.
 - **Tur 2 / E3–E4 (Emre):** Tracker'ın optik akışı ve nesne tespiti Worker'a
   taşındı; Worker veya Web Locks olmayan tarayıcıda eski yol kullanılır. Aynı NYC klibinde
   FPS örnekleri: [E3 ölçümü](docs/benchmarks/E3-tracker.md). Eski

@@ -31,6 +31,7 @@ const stubPoints = () => ({ uniforms: {
   uBrightness: num(1), uNearColor: col('#edf9ff'), uFarColor: col('#455990'),
   uLightStrength: num(0.45), uLightDir: { value: new Vector3(0.4, 0.7, 0.6) },
   uFresnelStrength: num(0.35), uNormalScale: num(0.8), uAoStrength: num(0.6),
+  uDiskLook: num(0), uDiskDepth: num(0.5), uLightMotion: num(0),
 } });
 // Diğer modların hangi uniform'ları okuduğunu tek tek listelemek testi
 // onların şemasına bağlar (ve her eklemede kırar). Proxy, istenen her adı

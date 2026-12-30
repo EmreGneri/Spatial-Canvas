@@ -266,8 +266,12 @@
       }
       /* Tam ekran: sahnede yalnız görüntü (motor + tracker kutuları) ve çıkış düğmesi kalır. */
       .yalniz-sahne > :not(canvas[data-engine], .sahne-cizimi, .tam-ekran-cik) { display: none !important; }
-      .tam-ekran-cik { position: absolute; top: 12px; right: 12px; z-index: 1; opacity: 0.5; }
+      .yalniz-sahne > .egitim-sahnesi > :not(canvas, .yalniz-dokunma, .egitim-bekleme) { display: none !important; }
+      .tam-ekran-cik { position: absolute; top: 12px; right: 12px; z-index: 6; opacity: 0.5; }
       .tam-ekran-cik:is(:hover, :focus-visible) { opacity: 1; }
+      /* 3D sahnede yürüme düğmeleri: yalnız dokunmatik ekranda. */
+      .yalniz-dokunma { display: none; }
+      @media (any-pointer: coarse) { .yalniz-dokunma { display: grid; } }
       :focus-visible { outline: 1px solid #e8e4dc; outline-offset: 2px; }
       /* Dosya seçiciler: input görsel olarak gizli ama KLAVYEYLE ODAKLANABİLİR (display:none Tab'dan çıkarırdı);
          odak halkası etiketin üstünde görünür, Enter/Space seçiciyi açar. */

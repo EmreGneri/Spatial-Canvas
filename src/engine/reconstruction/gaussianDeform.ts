@@ -525,6 +525,39 @@ export function fadeGaussianOpacity(source: Float32Array, count: number, halfLen
   return output;
 }
 
+/** Rim of a disc in standard deviations. Must equal `DISC_SIGMA` in vendor/splat.js/gs/shaders.js. */
+export const DISK_SIGMA = 2.6;
+/** Fainter splats are haze between the surfaces; as hard discs they would hide the scene. */
+const DISK_MIN_OPACITY = 0.2;
+/** Disc radius at size 1, in standard deviations of the splat it replaces. */
+const DISK_RADIUS = 1.5;
+
+/**
+ * The scene as opaque round discs: same centres and colours, every axis equal, so a disc looks round from anywhere.
+ * Sizes stay between the 25th and 95th percentile of the scene: no dust, and no sky-sized disc in front of the view.
+ */
+export function diskGaussians(source: Float32Array, count: number, size: number): Float32Array {
+  if (!(size > 0) || !Number.isFinite(size)) throw new RangeError('Expected a positive disc size');
+  const visible = Math.log(DISK_MIN_OPACITY / (1 - DISK_MIN_OPACITY));
+  // Log of the geometric mean of the two largest axes: the face of the splat, however thin it is.
+  const face = (b: number) => (source[b + 3] + source[b + 4] + source[b + 5]
+    - Math.min(source[b + 3], source[b + 4], source[b + 5])) / 2;
+  const sample: number[] = [];
+  const step = Math.max(1, Math.floor(count / 20000));
+  for (let i = 0; i < count; i += step) if (source[i * 16 + 13] > visible) sample.push(face(i * 16));
+  sample.sort((a, b) => a - b);
+  const low = sample[Math.floor(sample.length * 0.25)] ?? 0;
+  const high = sample[Math.floor(sample.length * 0.95)] ?? 0;
+  const scale = Math.log(size * DISK_RADIUS / DISK_SIGMA);
+  const output = source.slice();
+  for (let i = 0; i < count; i++) {
+    const b = i * 16;
+    output[b + 3] = output[b + 4] = output[b + 5] = Math.min(high, Math.max(low, face(b))) + scale;
+    output[b + 13] = source[b + 13] > visible ? 9 : -20;
+  }
+  return output;
+}
+
 /** Return a view-only transformed snapshot of stride-16 trainer parameters.
  * A plain number is the cylindrical bend's curvature (with `halfLength`,
  * `frame`); a `DeformSpec` selects any deform. */

@@ -1,6 +1,6 @@
 import { PORTRAIT_POSITION } from '../engine/reconstruction/portraitAnatomy.ts';
 import * as THREE from 'three';
-import { SOURCE_COLOR_GLSL } from './sourceColor.ts';
+import { LIGHT_DIRECTION_GLSL, SOURCE_COLOR_GLSL } from './sourceColor.ts';
 import { POINTS_DEPTH_RANGE, POINTS_WORLD_HEIGHT, POSITION_TEXTURE_SIZE } from '../engine/buffers';
 import { VIDEO_BACKDROP_OPACITY } from '../engine/reconstruction/sampler';
 import type { ParamDef } from '../engine/params';
@@ -59,6 +59,10 @@ export interface PointCloudMaterialUniforms {
   uLiveMaskOffset: { value: THREE.Vector2 };
   /** Renderer pixel ratio / startup ratio (Engine). Keeps photo sprites steady under adaptive DPR. */
   uDprScale: { value: number };
+  /** 1: Engine draws opaque discs (diskLook.ts) instead of this soft cloud. No shader reads it. */
+  uDiskLook: { value: number };
+  /** Disc look only: near discs grow and far ones shrink, 0..1 (at 1 twice and half the size). */
+  uDiskDepth: { value: number };
   /** Content-adaptive photo energy; video and depth ramps retain unit energy. */
   uPhotoEnergy: { value: number };
   /** 0..1 — aUv hash tohumuyla boyut saçılması; 0 = hepsi eşit boyutta */
@@ -110,6 +114,10 @@ export interface PointCloudMaterialUniforms {
   uLightStrength: { value: number };
   /** Işık yönü (dünya uzayı, normalize) — n·light diffuse. */
   uLightDir: { value: THREE.Vector3 };
+  /** How far the light swings around the picture, 0..1; 0 keeps it still. */
+  uLightMotion: { value: number };
+  /** Seconds; written by Engine. */
+  uTime: { value: number };
   /**
    * GÜN 6 (3D iyileştirme 2) — fresnel: 0..1. Siluet kenarlarını n·view
    * yönüne göre aydınlatır (hacim hissi). Power = uFresnelStrength * 5 + 1.
@@ -136,6 +144,8 @@ export interface PointCloudMaterialUniforms {
  */
 export const POINTS_PARAMS: ParamDef[] = [
   { key: 'uPointSize', label: 'nokta boyutu', min: 2, max: 20, default: 6 },
+  { key: 'uDiskLook', label: 'disk görünümü', min: 0, max: 1, default: 0, kind: 'toggle' },
+  { key: 'uDiskDepth', label: 'yakın disk farkı', min: 0, max: 1, default: 0.5 },
   { key: 'uSizeJitter', label: 'boyut saçılması', min: 0, max: 1, default: 0.3 },
   { key: 'uExtrusionDepth', label: 'Extrusion Depth', min: 0, max: 1, default: 0 },
   { key: 'uNearColor', label: 'yakın rengi', min: 0, max: 1, default: 0, kind: 'color' },
@@ -143,6 +153,7 @@ export const POINTS_PARAMS: ParamDef[] = [
   { key: 'uSoftness', label: 'yumuşaklık', min: 0, max: 1, default: 0.5 },
   { key: 'uBrightness', label: 'parlaklık', min: 0, max: 3, default: 1 },
   { key: 'uLightStrength', label: 'ışık gölgesi', min: 0, max: 1, default: 0.45 },
+  { key: 'uLightMotion', label: 'ışık hareketi', min: 0, max: 1, default: 0 },
   { key: 'uFresnelStrength', label: 'kenar parlaması', min: 0, max: 1, default: 0.35 },
   { key: 'uNormalScale', label: 'normal ölçeği', min: 0, max: 2, default: 0.8 },
   { key: 'uAoStrength', label: 'oklüzyon (AO)', min: 0, max: 1, default: 0.6 },
@@ -442,7 +453,7 @@ const FRAGMENT = /* glsl */ `
   uniform float uUseTextureColor;
   varying float vDiscSoftness;
   uniform float uBrightness;
-  uniform vec3 uLightDir;
+  ${LIGHT_DIRECTION_GLSL}
   uniform float uLightStrength;
   uniform float uFresnelStrength;
   uniform float uAoStrength;
@@ -558,7 +569,7 @@ const FRAGMENT = /* glsl */ `
     // kararmaz): zift siyah delikler oluşmaz.
     if (uLightStrength > 0.001) {
       vec3 n = normalize(vNormal);
-      float ndl = dot(n, normalize(uLightDir));
+      float ndl = dot(n, lightDirection());
       float diffuse = 0.5 + 0.5 * ndl; // rampa: (−1..1) → 0..1
       col *= mix(1.0, diffuse, uLightStrength);
     }
@@ -610,6 +621,8 @@ export function createPointCloudMaterial(): PointCloudMaterial {
     // 1 outside Engine (embed, tests): the startup size, unchanged.
     uDprScale: { value: 1 },
     uPhotoEnergy: { value: 1 },
+    uDiskLook: { value: 0 },
+    uDiskDepth: { value: 0.5 },
     uSizeJitter: { value: 0.3 },
     // 0 = kapalı: mevcut görünüm ve kayıtlı preset'ler aynen korunur.
     uExtrusionDepth: { value: 0 },
@@ -631,6 +644,8 @@ export function createPointCloudMaterial(): PointCloudMaterial {
     // kapatılmaz, yeni görünüm alırlar.
     uLightStrength: { value: 0.45 },
     uLightDir: { value: new THREE.Vector3(0.45, 0.75, 0.6).normalize() },
+    uLightMotion: { value: 0 },
+    uTime: { value: 0 },
     uFresnelStrength: { value: 0.35 },
     uNormalScale: { value: 0.8 },
     uAoStrength: { value: 0.6 },

@@ -33,6 +33,7 @@ import { createCheekSurface } from './cheekSurface.ts';
 import { splatlariIsinaOturt } from './splatGeometri.ts';
 import { drawReduced } from './drawReduced.ts';
 import { createHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
+import { createDiskBackdrop, createDiskLook } from './diskLook.ts';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { portraitCorrection } from './reconstruction/portraitAnatomy.ts';
 import { SplatObject, fillGaussiansFromPointCloud, uploadGaussianData } from './splats';
@@ -216,6 +217,9 @@ export class Engine {
   /** Whole-scene photo in Points, Solid, Crystal or Splat: what its subject hides, built once per photo on first use. */
   private hiddenSurface?: ReturnType<typeof createHiddenSurface>;
   private hiddenInput?: HiddenMeshInput;
+  private diskLook?: ReturnType<typeof createDiskLook>;
+  /** Behind a separated photo's discs. undefined: not built yet, null: no usable subject. */
+  private diskBackdrop?: ReturnType<typeof createDiskBackdrop>;
   private portraitDelta?: THREE.DataTexture;
   private feedbackPass: FeedbackPass;
   private chromaticPass: ChromaticPass;
@@ -657,7 +661,8 @@ export class Engine {
     const main = this.pointsMaterial as THREE.ShaderMaterial;
     const v = this.layerVisible;
     const layerEdit = v.x !== 1 || v.y !== 1 || v.z !== 1;
-    const honoured = main.name === 'point-cloud' && !layerEdit;
+    const disk = this.syncDiskLook();
+    const honoured = main.name === 'point-cloud' && !layerEdit && !disk;
     const u = main.uniforms;
     const fill = !!(scene && honoured && !this.videoOcclusion && !this.layerGap
       && u.uHasImage?.value && u.uUseTextureColor?.value
@@ -700,7 +705,7 @@ export class Engine {
       }
     }
     if (u?.uPortraitWeight) {
-      const face = photo || (main.name !== 'point-cloud' && scene && !layerEdit && !this.layerGap
+      const face = photo || ((disk || main.name !== 'point-cloud') && scene && !layerEdit && !this.layerGap
         && !this.videoTexture && u.uPhotoRayDistance?.value > 0);
       u.uPortraitDelta.value = face ? this.portraitDelta ?? null : null;
       u.uPortraitWeight.value = face && this.portraitDelta && eye
@@ -719,7 +724,7 @@ export class Engine {
       }
     }
     this.syncHiddenSurface(!!scene && !layerEdit);
-    if (mode && this.videoTexture && !honoured && this.occlusionIgnoredLogged !== this.renderModeName) {
+    if (mode && this.videoTexture && !honoured && !disk && this.occlusionIgnoredLogged !== this.renderModeName) {
       this.occlusionIgnoredLogged = this.renderModeName;
       console.info(`videoOrtme=${mode}: ignored in draw mode '${this.renderModeName}'${layerEdit ? ' (layer edit)' : ''}; only the point-cloud mode honours it`);
     }
@@ -749,6 +754,51 @@ export class Engine {
     this.hiddenSurface?.dispose();
     this.hiddenSurface = undefined;
     this.hiddenInput = undefined;
+    this.diskBackdrop?.dispose();
+    this.diskBackdrop = undefined;
+  }
+
+  /**
+   * Point Cloud's disc look (diskLook.ts). Its objects are children of `points`; only the soft cloud
+   * itself leaves the camera's layer. Hidden layers patch the soft cloud's shader, so they keep that cloud.
+   */
+  private syncDiskLook(): boolean {
+    const main = this.pointsMaterial as THREE.ShaderMaterial, v = this.layerVisible;
+    const on = main.name === 'point-cloud' && this.points.visible && main.uniforms.uDiskLook?.value > 0.5
+      && v.x === 1 && v.y === 1 && v.z === 1;
+    if (!on && !this.diskLook) return false;
+    if (on && this.diskLook?.source !== main) {
+      this.diskLook?.dispose();
+      this.diskLook = createDiskLook(main);
+      this.points.add(this.diskLook.underlay, this.diskLook.points);
+    }
+    const disk = this.diskLook!, u = main.uniforms;
+    disk.points.visible = disk.underlay.visible = on;
+    if (on) this.points.layers.disableAll(); else this.points.layers.set(0);
+    if (on) {
+      const w = this.videoSamplingWindow;
+      const aspect = !this.videoTexture ? this.photoGridAspect
+        : this.videoAspect * (w ? (w.x1 - w.x0) / (w.y1 - w.y0) : 1);
+      disk.update(u.uPointSize.value, aspect, this.viewportPx.y,
+        this.videoTexture ? u.uVideoWorldStep.value * POSITION_TEXTURE_SIZE : POINTS_WORLD_HEIGHT);
+    }
+    // Separated photo: the rest of the picture as a flat, soft plate. A calibrated lens has other rays: none there.
+    const plate = on && this.objectSeparation && this.useTextureColor && this.photoRayDistance > 0;
+    if (plate && this.diskBackdrop === undefined) {
+      const image = this.currentDepthTexture?.image, mask = this.lastFgMask;
+      this.diskBackdrop = image && mask && this.photoData ? createDiskBackdrop({
+        depth: image.data as Float32Array, width: image.width, height: image.height, mask,
+        rgb: this.photoData, rgbWidth: this.photoWidth, rgbHeight: this.photoHeight,
+        rect: computeMaskCropRect(mask, image.width, image.height),
+        worldHeight: POINTS_WORLD_HEIGHT, cameraDistance: DEFAULT_CAMERA_DISTANCE,
+      }) : null;
+      if (this.diskBackdrop) this.points.add(this.diskBackdrop.mesh);
+    }
+    if (this.diskBackdrop) {
+      this.diskBackdrop.mesh.visible = plate;
+      if (plate) this.diskBackdrop.mesh.material.color.setScalar(0.7 * u.uBrightness.value);
+    }
+    return on;
   }
 
   /** The front view never shows it. From the side it fills the hole behind the subject. */
@@ -768,7 +818,7 @@ export class Engine {
     const active = !!(hidden && usable && oblique && eye && this.useTextureColor);
     if (hidden) {
       hidden.mesh.visible = active;
-      if (active) hidden.use(mode!, material);
+      if (active) hidden.use(mode === 'points' && this.diskLook?.points.visible ? 'disk' : mode!, material);
     }
     if (material.uniforms?.uReveal) {
       material.uniforms.uTorn.value = active ? hidden!.torn : null;
@@ -3150,6 +3200,7 @@ this.simulation.dispose();
     this.photoSurface?.geometry.dispose();
     this.clearCheekSurface();
     this.clearHiddenSurface();
+    this.diskLook?.dispose();
     this.photoDetail?.dispose();
     this.photoSurface?.material.dispose();
     this.portraitDelta?.dispose();

@@ -532,7 +532,7 @@ interface ParamDef {
   label: string;        // UI etiketi
   min?: number; max?: number;
   default: number;
-  kind?: 'number' | 'color';  // varsayılan 'number'; renk '#rrggbb' olarak serileşir
+  kind?: 'number' | 'color' | 'toggle';  // varsayılan 'number'; renk '#rrggbb' olarak serileşir; toggle 0/1 sayısıdır
 }
 ```
 
@@ -1152,9 +1152,17 @@ ayrıca bir sözleşme değişikliği gerekmez.
   durağan çekim sallantısı kabul edilir ve yörünge korunur. Yalnız `yol`da:
   açılış görünümü ortanca eğitim kamerasıdır, serbest gezinme varsayılan
   açıktır, sınır yürünen çizgi + `YOL_PAY` × yol uzunluğudur ve paylaşım
-  klibi kamerası kaydedilen yolda yarı sürede sona ulaşır ve geri gelir;
+  klibi (ve `turu oynat`, `klipKameraYolu`) kamerası kaydedilen yolda yarı sürede sona ulaşır ve geri gelir;
   dönüşlerde yavaşlar, bakış yönünü korur, döngüde sıçramaz (`yolKamerasi`,
   `klipRender.yolKlipKamerasi`). Yörünge ve karma çekimlerde davranış aynıdır.
+- **Kayıtlı sahne (2026-12-30):** `App.sahneDosyasiAc` bir `.ply`/`.splat` dosyasını aynı `Egitim3D` görünümüne verir;
+  `sahneAc` eğitim yerine `sahneDosyasi.sahneOku` + `seedFrom({ viewOnly })` çalıştırır ve aynı `Egitim` arayüzünü döndürür
+  (`sahneGorunumu` ortak parçadır). `Egitim.acilan` yalnız burada doludur; `devamEt` hata atar, ölçümler boş döner.
+  Kendi `.ply` çıktımızın başlık yorumu çekimi taşır; yabancı dosyada kameralar tahmindir, yürüme sınırı
+  `Egitim.serbestAlan` yarıçaplı küredir ve `yukarı yönünü değiştir` düğmesi çıkar.
+- **Çizim boyutu (2026-12-30):** etkileşimli tuvalin boyutunu yalnız `Egitim.boyutla` değiştirir. Lens her zaman ilk
+  kameradan türetilir (`kadrajaSigdir`); `kameraAyarla` verilen kameranın yalnız konum ve yönünü alır. Eğitim sürerken
+  boyut değişmez.
 - GPU profili uygulamada NVIDIA için `standard`/40 kare/10.000 iterasyon,
   diğer adaptörlerde `quick`/24 kare/3.000 iterasyondur. Bu yalnız ölçülmüş
   Intel ve RTX davranışına dayalı temkinli seçimdir; diğer cihazlarda kalite

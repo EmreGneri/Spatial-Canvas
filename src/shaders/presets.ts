@@ -35,6 +35,9 @@ const DEFAULT_POINTS: PointCloudState = {
   uLightDir: [0.45, 0.75, 0.6],
   uNormalScale: 0.8,
   uFresnelStrength: 0.35,
+  uDiskLook: 0,
+  uDiskDepth: 0.5,
+  uLightMotion: 0,
 };
 
 /** asciiMaterial.ts factory değerleri. */
