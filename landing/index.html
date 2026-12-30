@@ -22,6 +22,13 @@
   --silik:#7a756c;
   --kenar:rgba(232,228,220,.18);
   --kenar-guclu:rgba(232,228,220,.30);
+  /* TEK VURGU. Moodboard'ın dördü (Luma, Spline x2, Krea) fiilen
+     monokrom; tek renk sinyali warm. Bu değer tahmin değil: açılış
+     sahnesinin kendi render'larından ölçüldü — altı modun baskın
+     doygun hue'su 350° (küre) ve 200° (binalar); warm olanı alındı.
+     Parlaklığı eski --solgun ile aynı tutuldu (kontrast 7.8 / 8.1),
+     yani hiyerarşi değişmiyor, yalnız hue ekleniyor. */
+  --vurgu:#c8939c;
   --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
   --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
 }
@@ -71,9 +78,10 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
 .modlar::-webkit-scrollbar{display:none}
 .mod{padding:14px 0;border-top:1px solid var(--kenar)}
 .mod:first-child{border-top:0;padding-top:0}
-.kare{display:block;width:100%;aspect-ratio:192/120;border:1px solid var(--kenar);background:#000 center/cover no-repeat;
-  filter:saturate(.9);transition:border-color 200ms ease,filter 200ms ease}
-.mod:hover .kare{border-color:var(--metin);filter:saturate(1)}
+.kare{display:block;width:100%;aspect-ratio:192/120;border:1px solid var(--kenar);background:#000;
+  position:relative;overflow:hidden;filter:saturate(.9);transition:border-color 200ms ease,filter 200ms ease}
+.kare video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.mod:hover .kare{border-color:var(--vurgu);filter:saturate(1)}
 .mod .satir{display:flex;justify-content:space-between;gap:14px;margin-top:9px;align-items:baseline}
 .mod .sol{font-family:var(--sans);font-size:12.5px;color:var(--metin)}
 .mod .sag{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--silik);text-align:right}
@@ -82,7 +90,7 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
 .metin{position:absolute;right:72px;top:50%;transform:translateY(-50%);width:380px;pointer-events:auto}
 .metin section{margin-bottom:30px}
 .metin section:last-child{margin-bottom:0}
-.metin h2{margin:0 0 11px;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--solgun);font-weight:400}
+.metin h2{margin:0 0 11px;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--vurgu);font-weight:400}
 .metin p{margin:0 0 11px;font-family:var(--sans);font-size:13px;line-height:1.65;color:var(--metin)}
 .metin p:last-child{margin-bottom:0}
 .metin p.ikincil{color:var(--solgun);font-size:12.5px}
@@ -91,7 +99,7 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
 .metin li::before{content:'—';color:var(--silik);flex:none}
 .metin .baglanti{display:block;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.18em;
   color:var(--solgun);margin:7px 0;transition:color 160ms ease}
-.metin .baglanti:hover{color:var(--metin)}
+.metin .baglanti:hover{color:var(--vurgu)}
 .eylem{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap}
 
 /* alt künye */
@@ -129,31 +137,40 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
 
   <div class="sayac">06</div>
 
-  <!-- SOL SÜTUN. Kareler uydurma değil: her biri uygulamanın açılış
-       sahnesinin o moddaki gerçek motor çıktısı (public/mod-onizleme). -->
+  <!-- SOL SÜTUN. Klipler uydurma değil: her biri uygulamanın açılış
+       sahnesinin o moddaki gerçek motor çıktısı (scripts/bake-mod-video.mjs).
+       Sahne duruyor; hareketin tamamı kameranın yavaş yörüngesi. Klipler
+       ileri-geri birleştirildi, böylece döngü başa dönerken zıplamıyor.
+       Poster, o klibin kendi ilk karesi — video açılırken kayma olmasın. -->
   <div class="modlar">
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/points.jpg)"></span>
+      <span class="kare"><video src="kare/points.mp4" poster="kare/points.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">Point Cloud</span><span class="sag">147K points</span></div>
     </div>
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/ascii.jpg)"></span>
+      <span class="kare"><video src="kare/ascii.mp4" poster="kare/ascii.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">ASCII</span><span class="sag">character grid</span></div>
     </div>
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/neon.jpg)"></span>
+      <span class="kare"><video src="kare/neon.mp4" poster="kare/neon.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">Neon</span><span class="sag">edge outline</span></div>
     </div>
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/solid.jpg)"></span>
+      <span class="kare"><video src="kare/solid.mp4" poster="kare/solid.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">Solid</span><span class="sag">shell · ao</span></div>
     </div>
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/splat.jpg)"></span>
+      <span class="kare"><video src="kare/splat.mp4" poster="kare/splat.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">Splat</span><span class="sag">gaussian splats</span></div>
     </div>
     <div class="mod">
-      <span class="kare" style="background-image:url(kare/crystal.jpg)"></span>
+      <span class="kare"><video src="kare/crystal.mp4" poster="kare/crystal.jpg"
+        autoplay muted loop playsinline preload="metadata"></video></span>
       <div class="satir"><span class="sol">Crystal</span><span class="sag">refraction · facets</span></div>
     </div>
   </div>
@@ -196,6 +213,18 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
   </div>
 
 </div>
+
+<script>
+/* AZ HAREKET. Kartlar kendiliğinden oynuyor. Kullanıcı hareketi azaltmak
+   istediyse poster karesinde dursunlar; poster zaten o klibin ilk karesi,
+   yani hiçbir bilgi kaybolmuyor. Hero tuvali de aynı tercihi okuyor. */
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  for (const v of document.querySelectorAll('.kare video')) {
+    v.removeAttribute('autoplay');
+    v.pause();
+  }
+}
+</script>
 
 <script>
 /* ────────────────────────────────────────────────────────────────
