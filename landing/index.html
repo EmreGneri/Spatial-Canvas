@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>spatial-canvas</title>
-<meta name="description" content="Fotoğrafını ya da videonu tarayıcıda uzamsal bir sahneye çeviren bir araç. Altı render modu, 3D eğitim, PNG · WebM · PLY çıktı. Görüntün bilgisayarından çıkmıyor.">
+<meta name="description" content="A tool that turns your photo or video into a spatial scene, in the browser. Six render modes, 3D training, PNG · WebM · PLY output. Your image never leaves your computer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
@@ -124,7 +124,7 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
 
   <div class="kunye">
     <div class="ad">spatial-canvas</div>
-    <div class="alt">uzamsal render · tarayıcıda</div>
+    <div class="alt">spatial render · in the browser</div>
   </div>
 
   <div class="sayac">06</div>
@@ -134,63 +134,63 @@ body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;op
   <div class="modlar">
     <div class="mod">
       <span class="kare" style="background-image:url(kare/points.jpg)"></span>
-      <div class="satir"><span class="sol">Point Cloud</span><span class="sag">147K nokta</span></div>
+      <div class="satir"><span class="sol">Point Cloud</span><span class="sag">147K points</span></div>
     </div>
     <div class="mod">
       <span class="kare" style="background-image:url(kare/ascii.jpg)"></span>
-      <div class="satir"><span class="sol">ASCII</span><span class="sag">karakter ızgarası</span></div>
+      <div class="satir"><span class="sol">ASCII</span><span class="sag">character grid</span></div>
     </div>
     <div class="mod">
       <span class="kare" style="background-image:url(kare/neon.jpg)"></span>
-      <div class="satir"><span class="sol">Neon</span><span class="sag">kenar konturu</span></div>
+      <div class="satir"><span class="sol">Neon</span><span class="sag">edge outline</span></div>
     </div>
     <div class="mod">
       <span class="kare" style="background-image:url(kare/solid.jpg)"></span>
-      <div class="satir"><span class="sol">Solid</span><span class="sag">kabuk · ao</span></div>
+      <div class="satir"><span class="sol">Solid</span><span class="sag">shell · ao</span></div>
     </div>
     <div class="mod">
       <span class="kare" style="background-image:url(kare/splat.jpg)"></span>
-      <div class="satir"><span class="sol">Splat</span><span class="sag">gauss lekeleri</span></div>
+      <div class="satir"><span class="sol">Splat</span><span class="sag">gaussian splats</span></div>
     </div>
     <div class="mod">
       <span class="kare" style="background-image:url(kare/crystal.jpg)"></span>
-      <div class="satir"><span class="sol">Crystal</span><span class="sag">kırılma · faset</span></div>
+      <div class="satir"><span class="sol">Crystal</span><span class="sag">refraction · facets</span></div>
     </div>
   </div>
 
   <div class="metin">
     <section>
-      <h2>[ne]</h2>
-      <p>Düz bir fotoğraf ya da videoyu uzamsal bir sahneye çevirir. Derinlik kestirilir, görüntü hacme açılır, altı farklı malzemeyle yeniden çizilir.</p>
-      <p class="ikincil">Kurulum yok. Tarayıcıda çalışır.</p>
+      <h2>[what]</h2>
+      <p>Turns a flat photo or video into a spatial scene. Depth is estimated, the image opens into volume, and it is redrawn in six different materials.</p>
+      <p class="ikincil">No install. Runs in the browser.</p>
     </section>
 
     <section>
-      <h2>[nasıl]</h2>
+      <h2>[how]</h2>
       <ul>
-        <li>Görüntünü bırak</li>
-        <li>Modunu seç</li>
-        <li>Döndür, ayarla, dışa aktar</li>
+        <li>Drop your image</li>
+        <li>Pick a mode</li>
+        <li>Orbit, adjust, export</li>
       </ul>
     </section>
 
     <section>
-      <h2>[duruş]</h2>
-      <p>Derinlik ve maske modelleri senin tarayıcına iniyor ve orada çalışıyor. <strong style="font-weight:500">Görüntün bilgisayarından çıkmıyor.</strong></p>
-      <p class="ikincil">İlk açılışta modeller indiği için bir bekleme olur; ne indiğini ekranda yazar.</p>
+      <h2>[stance]</h2>
+      <p>The depth and mask models download into your browser and run there. <strong style="font-weight:500">Your image never leaves your computer.</strong></p>
+      <p class="ikincil">The first visit waits while the models download; the screen says what is downloading.</p>
     </section>
 
     <section>
-      <h2>[çıktı]</h2>
-      <p class="ikincil">PNG · WebM · PLY · 3D eğitim · AR önizleme</p>
+      <h2>[output]</h2>
+      <p class="ikincil">PNG · WebM · PLY · 3D training · AR preview</p>
     </section>
 
     <section>
-      <h2>[bağlan]</h2>
-      <a class="baglanti" href="https://github.com/EmreGneri/Spatial-Canvas">Kaynak → GitHub</a>
+      <h2>[connect]</h2>
+      <a class="baglanti" href="https://github.com/EmreGneri/Spatial-Canvas">Source → GitHub</a>
       <div class="eylem">
-        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Aracı aç</a>
-        <a class="komut sakin" href="https://github.com/EmreGneri/Spatial-Canvas">Kod</a>
+        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
+        <a class="komut sakin" href="https://github.com/EmreGneri/Spatial-Canvas">Code</a>
       </div>
     </section>
   </div>
