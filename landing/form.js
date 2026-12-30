@@ -103,15 +103,16 @@
     float toz=pow(aR.y,170.); if(m<=2) p+=n*toz*(.10+.50*aR.x);
     vec3 w=uM*p; vN=uM*n; vV=normalize(uKam-w*uOlcek);
     vec4 c=izdus(w); it(c,.16);
-    float uz=c.w; float css=1.45+1.25*aR.x;
+    float uz=c.w; if(uz<.10){ at(); return; } float css=1.45+1.25*aR.x;
     if(m==1) css=8.; if(m==2) css=1.5+aR.x; if(m==3) css=7.4; if(m==4) css=17.+10.*aR.x; if(m==5) css=6.6;
     css*=boyG*(m==1?1.:1.-.35*can);
-    float px=max(css*uPR*(m==1?1.:5.2/uz),1.);
+    /* içinden geçerken noktalar ekranı kaplamasın diye tavan var */
+    float px=clamp(css*uPR*(m==1?1.:5.2/uz),1.,38.*uPR);
     vHucre=vec2(0.);
     if(m==1){ vec2 ek=(c.xy/c.w*.5+.5)*uRes; vec2 h=floor(ek/px); vHucre=h; ek=(h+.5)*px; c.xy=(ek/uRes*2.-1.)*c.w; }
     /* metin sütununa yaklaşan noktalar seyrelir, yazı siyah üstünde kalır */
     float sx=c.x/c.w; float yer=max(smoothstep(uSolX-.10,uSolX+.16,sx),1.-smoothstep(uSagX,uSagX+.10+.30*can,sx));
-    if(uSolX<1. && fract(aR.y*17.3+aR.x*5.1)<yer*1.01){ at(); return; }
+    if(uSolX<1.9 && fract(aR.y*17.3+aR.x*5.1)<yer*1.01){ at(); return; }
     gl_Position=c; gl_PointSize=px; vIsik=1.+.55*can;
   }`;
 
@@ -170,7 +171,7 @@
     float e=aS*aS*boy;
     p+=e*.55*vec3(sin(aS*5.+aR.y*6.3+uT*.24),cos(aS*4.2+aR.z*6.3-uT*.19)-.55,sin(aS*4.7+aR.w*6.3+uT*.21));
     vec4 c=izdus(uM*p); it(c,.30*aS+.12);
-    float sx=c.x/c.w; vAc=uSolX<1.?(1.-smoothstep(uSolX-.12,uSolX+.10,sx))*smoothstep(uSagX,uSagX+.16,sx):1.;
+    float sx=c.x/c.w; vAc=uSolX<1.9?(1.-smoothstep(uSolX-.12,uSolX+.10,sx))*smoothstep(uSagX,uSagX+.16,sx):1.;
     vAc*=.35+.65*aR.y; vS=aS; gl_Position=c;
   }`;
   const TF = `#version 300 es
@@ -220,8 +221,10 @@
   const d = { en: 1, boy: 1, pr: 1, mod: 0, once: 0, gecis: 1, fx: 0, fy: 0, hx: 0, hy: 0, g: 0, gh: 0, oran: 1, t: 40, gorunur: true,
     acik: 0, p: 0, sira: -1,
     /* elle döndürme: açılar ve henüz uygulanmamış pay */
-    don: [0, 0, 0], pay: [0, 0, 0], tut: false, yatir: false, kay: [0, 0], metinSol: 0, panelSag: 0 };
-  const metin = document.querySelector('.metin'), panel = document.querySelector('.efektler');
+    don: [0, 0, 0], pay: [0, 0, 0], tut: false, yatir: false, kay: [0, 0],
+    /* yaklaşma: kaydırmanın hedefi ve yumuşatılmış hali, 0 = ilk ekran, 1 = delikten geçildi */
+    s: 0, sh: 0, metinSol: 0, panelSag: 0 };
+  const metin = document.querySelector('.metin'), panel = document.querySelector('.efektler'), sahne = document.querySelector('.sahne');
   const olc = () => {
     const k = tuval.getBoundingClientRect(); d.en = k.width; d.boy = k.height;
     d.pr = Math.min(devicePixelRatio || 1, 2); tuval.width = k.width * d.pr; tuval.height = k.height * d.pr;
@@ -235,34 +238,42 @@
     const olcek = ara(Math.min(1.72, d.metinSol * .91 / (d.boy * .565)), Math.min(1.36, (d.metinSol - d.panelSag) * .9 / (d.boy * .565)));
     const merkez = ara(d.metinSol * .47, (d.panelSag + d.metinSol) / 2 - 8) + .036 * olcek * d.boy;
     const kx = d.hx * .35, ky = d.hy * .22;
-    /* bakış = orijine dönük kamera, küçük paralaks */
-    const L = Math.hypot(kx, ky, Z), F = [-kx / L, -ky / L, -Z / L];
-    let S = [-F[2], 0, F[0]]; const sl = Math.hypot(S[0], S[2]); S = [S[0] / sl, 0, S[2] / sl];
-    const U = [S[1] * F[2] - S[2] * F[1], S[2] * F[0] - S[0] * F[2], S[0] * F[1] - S[1] * F[0]];
-    const A = -(uz + yk) / (uz - yk), B = -2 * uz * yk / (uz - yk);
-    const PV = new Float32Array(16);
-    for (let i = 0; i < 3; i++) { PV[i * 4] = S[i] * f / yan; PV[i * 4 + 1] = U[i] * f; PV[i * 4 + 2] = -F[i] * A; PV[i * 4 + 3] = F[i]; }
-    PV[14] = -L * A + B; PV[15] = L;
     const a = d.t * .055, e = .22, c = Math.cos(a), s = Math.sin(a), ce = Math.cos(e), se = Math.sin(e);
     const R = [c, s, 0, -s, c, 0, 0, 0, 1];
     /* z'de küçük salınım + y'de yavaş dönüş */
     const yr = .55 * Math.sin(a) + (d.gecis < 1 && !az.matches ? .7 * Math.sin(Math.PI * d.gecis) ** 2 : 0);
     /* elle verilen açı kendi salınımının üstüne biner: Rz(yatış) Rx(eğim) Ry(dönüş) */
-    const [dy, dx, dz] = d.don, cY = Math.cos(yr + dy), sY = Math.sin(yr + dy), cX = Math.cos(dx), sX = Math.sin(dx), cZ = Math.cos(dz), sZ = Math.sin(dz);
+    /* yaklaşırken açı sıfıra döner ki kamera deliğe denk gelsin */
+    const yum = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+    const duz = 1 - yum(.05, .6, d.s), sar = (x) => x - 2 * Math.PI * Math.round(x / (2 * Math.PI));
+    const [dy, dx, dz] = d.don.map((x) => sar(x) * duz), cY = Math.cos(yr + dy), sY = Math.sin(yr + dy), cX = Math.cos(dx), sX = Math.sin(dx), cZ = Math.cos(dz), sZ = Math.sin(dz);
     const M = new Float32Array(9);
     [[ce, se, 0], [-se, ce, 0], [0, 0, 1]].forEach(([x, y, z], i) => {
       const x1 = cY * x + sY * z, z1 = -sY * x + cY * z, y2 = cX * y - sX * z1, z2 = sX * y + cX * z1;
       M[i * 3] = cZ * x1 - sZ * y2; M[i * 3 + 1] = sZ * x1 + cZ * y2; M[i * 3 + 2] = z2;
     });
+    /* KAMERA. Durağanken orijine bakar ve imleçle hafif kayar. Kaydırdıkça
+       deliğin (nesne uzayında DELIK) hizasına gelir, ilerler ve içinden geçer. */
+    const O = genis ? olcek : Math.min(1.0, yan * ara(1.42, 1.72)), DELIK = [-.06, .37, 0];
+    const H = [0, 1].map((i) => (M[i] * DELIK[0] + M[3 + i] * DELIK[1] + M[6 + i] * DELIK[2]) * O);
+    const c1 = yum(0, .6, d.s), kar = (a, b) => a + (b - a) * c1;
+    const goz = [kar(kx, H[0]), kar(ky, H[1]), Z - (Z + 1.5) * d.s], bak = [H[0] * c1, H[1] * c1, goz[2] - Z];
+    let F = bak.map((x, i) => x - goz[i]); const L = Math.hypot(...F); F = F.map((x) => x / L);
+    let S = [-F[2], 0, F[0]]; const sl = Math.hypot(S[0], S[2]); S = S.map((x) => x / sl);
+    const U = [S[1] * F[2] - S[2] * F[1], S[2] * F[0] - S[0] * F[2], S[0] * F[1] - S[1] * F[0]];
+    const nok = (v) => v[0] * goz[0] + v[1] * goz[1] + v[2] * goz[2];
+    const A = -(uz + yk) / (uz - yk), B = -2 * uz * yk / (uz - yk), PV = new Float32Array(16);
+    for (let i = 0; i < 3; i++) { PV[i * 4] = S[i] * f / yan; PV[i * 4 + 1] = U[i] * f; PV[i * 4 + 2] = -F[i] * A; PV[i * 4 + 3] = F[i]; }
+    PV[12] = -nok(S) * f / yan; PV[13] = -nok(U) * f; PV[14] = nok(F) * A + B; PV[15] = -nok(F);
     const kur = (P) => {
       gl.useProgram(P.p); const u = P.u;
       gl.uniform1f(u.uT, d.t); gl.uniformMatrix4fv(u.uPV, false, PV); gl.uniformMatrix3fv(u.uM, false, M);
-      gl.uniform1f(u.uGecis, d.gecis); if (u.uKam) gl.uniform3f(u.uKam, kx, ky, Z);
-      gl.uniform2f(u.uRes, tuval.width, tuval.height); gl.uniform2f(u.uFare, d.fx, d.fy); gl.uniform1f(u.uFareG, d.g);
-      d.kay = [genis ? 2 * merkez / d.en - 1 : .10, genis ? ara(-.07, 0) : ara(.33, .22)]; gl.uniform2f(u.uKay, d.kay[0], d.kay[1]);
-      gl.uniform1f(u.uOlcek, genis ? olcek : Math.min(1.0, yan * ara(1.42, 1.72))); if (u.uPR) gl.uniform1f(u.uPR, d.pr);
+      gl.uniform1f(u.uGecis, d.gecis); if (u.uKam) gl.uniform3f(u.uKam, ...goz);
+      gl.uniform2f(u.uRes, tuval.width, tuval.height); gl.uniform2f(u.uFare, d.fx, d.fy); gl.uniform1f(u.uFareG, d.g * (1 - c1));
+      d.kay = [(genis ? 2 * merkez / d.en - 1 : .10) * (1 - c1), (genis ? ara(-.07, 0) : ara(.33, .22)) * (1 - c1)]; gl.uniform2f(u.uKay, d.kay[0], d.kay[1]);
+      gl.uniform1f(u.uOlcek, O); if (u.uPR) gl.uniform1f(u.uPR, d.pr);
       /* yazı sütunlarının sınırları, kırpma uzayında */
-      gl.uniform1f(u.uSolX, genis ? 2 * (d.metinSol - 24) / d.en - 1 : 2); gl.uniform1f(u.uSagX, genis ? ara(-1.5, 2 * (d.panelSag + 4) / d.en - 1) : -9);
+      gl.uniform1f(u.uSolX, genis ? kar(2 * (d.metinSol - 24) / d.en - 1, 2.4) : 2); gl.uniform1f(u.uSagX, genis ? kar(ara(-1.5, 2 * (d.panelSag + 4) / d.en - 1), -2.4) : -9);
     };
     gl.viewport(0, 0, tuval.width, tuval.height); gl.clearColor(.031, .027, .039, 1);
     gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -289,8 +300,11 @@
     /* yavaş makinede nokta azalt. Eşik 30 Hz'in (33 ms) üstünde: pil tasarrufunda
        tarayıcı zaten 30 fps verir, o durumda nokta azaltmak bir şey kazandırmaz. */
     ort += (dt - ort) * .05; if (ort > 42 && d.oran > .35) { d.oran *= .8; ort = 16; }
+    d.s += (d.sh - d.s) * (1 - Math.exp(-dt / 75)); if (Math.abs(d.sh - d.s) < 4e-4) d.s = d.sh;
+    sahne.style.setProperty('--s', d.s.toFixed(4));
     ciz();
-    if (d.gorunur && (!az.matches || d.gecis < 1 || donuyor)) iste();
+    /* delikten geçildiyse çizecek bir şey kalmaz, kaydırma yeniden başlatır */
+    if (d.gorunur && !(d.s === 1 && d.sh === 1) && (!az.matches || d.gecis < 1 || donuyor || d.s !== d.sh)) iste();
   };
   const iste = () => { if (!istek) istek = requestAnimationFrame(dongu); };
   addEventListener('resize', () => { olc(); iste(); });
@@ -328,9 +342,15 @@
     const k = tuval.getBoundingClientRect();
     d.fx = e.clientX / d.en * 2 - 1; d.fy = 1 - (e.clientY - k.top) / d.boy * 2; d.gh = 1; }, { passive: true });
   document.addEventListener('pointerleave', () => { d.gh = 0; });
+  const kaydir = () => {
+    const yol = sahne.offsetHeight - d.boy; /* sabitleme kapalıysa (az hareket) 0 */
+    d.sh = yol > 8 ? Math.max(0, Math.min(1, (scrollY - sahne.offsetTop) / (yol * .86))) : 0;
+    if (!istek) { son = performance.now(); iste(); }
+  };
+  addEventListener('scroll', kaydir, { passive: true }); addEventListener('resize', kaydir);
   new IntersectionObserver(([g]) => { d.gorunur = g.isIntersecting; if (d.gorunur) { son = performance.now(); iste(); } }).observe(tuval);
   const basla = (i) => { if (i === d.mod) return; d.once = d.mod; d.mod = i; d.gecis = 0; iste(); };
   window.formMalzeme = (i) => { son = performance.now(); if (d.gecis < 1) { d.sira = i; iste(); } else basla(i); };
   window.formPanel = (acik) => { d.acik = acik ? 1 : 0; son = performance.now(); iste(); };
-  olc(); son = performance.now(); iste();
+  olc(); kaydir(); d.s = d.sh; son = performance.now(); iste();
 })();
