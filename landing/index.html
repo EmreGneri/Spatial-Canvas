@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>spatial-canvas</title>
+<meta name="description" content="Fotoğrafını ya da videonu tarayıcıda uzamsal bir sahneye çeviren bir araç. Altı render modu, 3D eğitim, PNG · WebM · PLY çıktı. Görüntün bilgisayarından çıkmıyor.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ────────────────────────────────────────────────────────────────
+   JETONLAR — src/ui/tema.ts ile birebir. Uygulamayla aynı deri:
+   hue yok, yarıçap yok, iki ses.
+   ──────────────────────────────────────────────────────────────── */
+:root{
+  --zemin:#08070a;
+  --yuzey1:#0b0a0e;
+  --yuzey2:#111016;
+  --metin:#e8e4dc;
+  --solgun:#a9a49a;
+  --silik:#7a756c;
+  --kenar:rgba(232,228,220,.18);
+  --kenar-guclu:rgba(232,228,220,.30);
+  --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
+  --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--zemin);color:var(--metin);overflow:hidden}
+
+/* Sahne — tam ekran, arayüz onun üstünde (axon düzeni). */
+canvas#alan{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0}
+
+/* GREN + TARAMA ÇİZGİSİ — uygulamadaki body::before/::after'ın aynısı.
+   Tüm arayüzün üstünde, yalnız tuvalin değil. */
+body::after{content:'';position:fixed;inset:0;z-index:99;pointer-events:none;opacity:.14;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
+body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;opacity:.10;
+  background:repeating-linear-gradient(180deg,rgba(0,0,0,.55) 0 1px,transparent 1px 3px)}
+
+/* İKİ SES.
+   Makine: mono · büyük harf · geniş aralık — durum, başlık, sayı, künye.
+   İnsan:  sans · cümle düzeni — okunup karar verilen her şey.
+   Komut:  mono · ÇERÇEVELİ, asla dolgulu değil; ekranda tek tam güçte. */
+.makine{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--silik);line-height:1.5}
+.insan{font-family:var(--sans);font-size:13px;letter-spacing:0;color:var(--metin);line-height:1.65}
+
+.arayuz{position:fixed;inset:0;z-index:2;pointer-events:none}
+.arayuz a{color:inherit;text-decoration:none;pointer-events:auto}
+
+/* künye */
+.kunye{position:absolute;top:26px;left:26px}
+.kunye .ad{font-family:var(--mono);font-size:12px;letter-spacing:.18em;color:var(--metin)}
+.kunye .alt{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--silik);margin-top:6px}
+
+/* sayaç — altı mod */
+.sayac{position:absolute;top:24px;right:26px;width:40px;height:40px;border:1px solid var(--kenar);
+  display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px;color:var(--metin);background:var(--yuzey1)}
+
+/* komut */
+.komut{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 16px;
+  font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.18em;
+  border:1px solid var(--metin);color:var(--metin);background:transparent;cursor:pointer;
+  transition:border-color 120ms ease,color 120ms ease,background 120ms ease}
+.komut:hover{background:rgba(232,228,220,.07)}
+.komut.sakin{border-color:rgba(232,228,220,.26);color:var(--solgun)}
+.komut.sakin:hover{border-color:var(--kenar-guclu);color:var(--metin)}
+
+/* sol sütun — modlar, gerçek motor kareleri */
+.modlar{position:absolute;left:26px;top:150px;bottom:26px;width:300px;overflow-y:auto;pointer-events:auto;scrollbar-width:none}
+.modlar::-webkit-scrollbar{display:none}
+.mod{padding:14px 0;border-top:1px solid var(--kenar)}
+.mod:first-child{border-top:0;padding-top:0}
+.kare{display:block;width:100%;aspect-ratio:192/120;border:1px solid var(--kenar);background:#000 center/cover no-repeat;
+  filter:saturate(.9);transition:border-color 200ms ease,filter 200ms ease}
+.mod:hover .kare{border-color:var(--metin);filter:saturate(1)}
+.mod .satir{display:flex;justify-content:space-between;gap:14px;margin-top:9px;align-items:baseline}
+.mod .sol{font-family:var(--sans);font-size:12.5px;color:var(--metin)}
+.mod .sag{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--silik);text-align:right}
+
+/* sağ sütun — metin */
+.metin{position:absolute;right:72px;top:50%;transform:translateY(-50%);width:380px;pointer-events:auto}
+.metin section{margin-bottom:30px}
+.metin section:last-child{margin-bottom:0}
+.metin h2{margin:0 0 11px;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--solgun);font-weight:400}
+.metin p{margin:0 0 11px;font-family:var(--sans);font-size:13px;line-height:1.65;color:var(--metin)}
+.metin p:last-child{margin-bottom:0}
+.metin p.ikincil{color:var(--solgun);font-size:12.5px}
+.metin ul{margin:0;padding:0;list-style:none}
+.metin li{font-family:var(--sans);font-size:13px;line-height:1.9;color:var(--metin);display:flex;gap:10px}
+.metin li::before{content:'—';color:var(--silik);flex:none}
+.metin .baglanti{display:block;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.18em;
+  color:var(--solgun);margin:7px 0;transition:color 160ms ease}
+.metin .baglanti:hover{color:var(--metin)}
+.eylem{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap}
+
+/* alt künye */
+.dipnot{position:absolute;left:26px;bottom:0;display:none}
+
+@media (max-width:1180px){
+  .metin{right:26px;width:330px}
+}
+/* DAR EKRAN. Uygulamadaki dersin aynısı: sabit sütunlar telefona sığmıyor,
+   sayfa akışa döner ve kaydırılır. Sahne arkada kalır. */
+@media (max-width:860px){
+  /* height:100% + overflow:auto gövdeyi ayrı bir kaydırıcı yapıyordu:
+     sayfa normal akmıyor, window kaydırması çalışmıyordu. */
+  html,body{height:auto;overflow:visible}
+  .arayuz{position:static;inset:auto;pointer-events:auto}
+  canvas#alan{position:fixed;opacity:.28}
+  .kunye,.sayac,.modlar,.metin{position:static;width:auto;transform:none;inset:auto}
+  .kunye{padding:26px 22px 0}
+  .sayac{display:none}
+  .metin{padding:30px 22px 0}
+  .modlar{padding:30px 22px 40px;overflow:visible;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .mod{border-top:0;padding:0}
+}
+</style>
+</head>
+<body>
+<canvas id="alan"></canvas>
+
+<div class="arayuz">
+
+  <div class="kunye">
+    <div class="ad">spatial-canvas</div>
+    <div class="alt">uzamsal render · tarayıcıda</div>
+  </div>
+
+  <div class="sayac">06</div>
+
+  <!-- SOL SÜTUN. Kareler uydurma değil: her biri uygulamanın açılış
+       sahnesinin o moddaki gerçek motor çıktısı (public/mod-onizleme). -->
+  <div class="modlar">
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/points.jpg)"></span>
+      <div class="satir"><span class="sol">Point Cloud</span><span class="sag">147K nokta</span></div>
+    </div>
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/ascii.jpg)"></span>
+      <div class="satir"><span class="sol">ASCII</span><span class="sag">karakter ızgarası</span></div>
+    </div>
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/neon.jpg)"></span>
+      <div class="satir"><span class="sol">Neon</span><span class="sag">kenar konturu</span></div>
+    </div>
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/solid.jpg)"></span>
+      <div class="satir"><span class="sol">Solid</span><span class="sag">kabuk · ao</span></div>
+    </div>
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/splat.jpg)"></span>
+      <div class="satir"><span class="sol">Splat</span><span class="sag">gauss lekeleri</span></div>
+    </div>
+    <div class="mod">
+      <span class="kare" style="background-image:url(kare/crystal.jpg)"></span>
+      <div class="satir"><span class="sol">Crystal</span><span class="sag">kırılma · faset</span></div>
+    </div>
+  </div>
+
+  <div class="metin">
+    <section>
+      <h2>[ne]</h2>
+      <p>Düz bir fotoğraf ya da videoyu uzamsal bir sahneye çevirir. Derinlik kestirilir, görüntü hacme açılır, altı farklı malzemeyle yeniden çizilir.</p>
+      <p class="ikincil">Kurulum yok. Tarayıcıda çalışır.</p>
+    </section>
+
+    <section>
+      <h2>[nasıl]</h2>
+      <ul>
+        <li>Görüntünü bırak</li>
+        <li>Modunu seç</li>
+        <li>Döndür, ayarla, dışa aktar</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>[duruş]</h2>
+      <p>Derinlik ve maske modelleri senin tarayıcına iniyor ve orada çalışıyor. <strong style="font-weight:500">Görüntün bilgisayarından çıkmıyor.</strong></p>
+      <p class="ikincil">İlk açılışta modeller indiği için bir bekleme olur; ne indiğini ekranda yazar.</p>
+    </section>
+
+    <section>
+      <h2>[çıktı]</h2>
+      <p class="ikincil">PNG · WebM · PLY · 3D eğitim · AR önizleme</p>
+    </section>
+
+    <section>
+      <h2>[bağlan]</h2>
+      <a class="baglanti" href="https://github.com/EmreGneri/Spatial-Canvas">Kaynak → GitHub</a>
+      <div class="eylem">
+        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Aracı aç</a>
+        <a class="komut sakin" href="https://github.com/EmreGneri/Spatial-Canvas">Kod</a>
+      </div>
+    </section>
+  </div>
+
+</div>
+
+<script>
+/* ────────────────────────────────────────────────────────────────
+   HERO — dönen nokta bulutu.
+   Ürünün kendi Point Cloud modunun yankısı, uydurma bir dekor değil:
+   gerçek bir 3B gövde, perspektifle yansıtılıyor, tek renk, hue yok.
+   WebGL değil 2D canvas — tek iş nokta çizmek, ve bir landing
+   sayfasının GPU bağlamı tutması için sebep yok; araç zaten isteyecek.
+   ──────────────────────────────────────────────────────────────── */
+(function(){
+  const c = document.getElementById('alan');
+  const x = c.getContext('2d', { alpha:false });
+  const azHareket = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let en=0, boy=0, op=1, P=[], toz=[], fare={x:-9e9,y:-9e9,var:false};
+
+  /* Gövde: bir gövde + bir baş + omuz kavsi. Portre silüeti, çünkü
+     aracın asıl konusu insan görüntüsü (beden–teknoloji). */
+  function govdeUret(adet){
+    const p = [];
+    for (let i=0; i<adet; i++){
+      const u = Math.random();
+      const f = Math.random()*Math.PI*2;
+      let X,Y,Z;
+      if (u < 0.28){                                  // baş
+        const t = Math.acos(2*Math.random()-1);
+        const r = 0.42 * (0.93 + Math.random()*0.07);
+        X = r*Math.sin(t)*Math.cos(f);
+        Y = 0.72 + r*Math.cos(t)*0.98;
+        Z = r*Math.sin(t)*Math.sin(f)*0.86;
+      } else if (u < 0.36){                           // boyun
+        const h = Math.random();
+        const r = 0.17 * (0.9 + Math.random()*0.1);
+        X = r*Math.cos(f);
+        Y = 0.34 - h*0.16;
+        Z = r*Math.sin(f)*0.9;
+      } else {                                        // omuz + gövde
+        const h = Math.random();
+        // Omuz hızla açılır, gövde aşağı doğru yavaş genişler: kardan
+        // adam değil büst silueti.
+        const genislik = 0.22 + 0.80*Math.pow(h, 0.34);
+        const r = genislik * (0.88 + Math.random()*0.12);
+        X = r*Math.cos(f);
+        Y = 0.22 - h*1.24;
+        Z = r*Math.sin(f)*0.50;
+      }
+      p.push({ X, Y, Z, f:Math.random()*Math.PI*2, j:0.5+Math.random()*0.5 });
+    }
+    return p;
+  }
+
+  function kur(){
+    op = Math.min(devicePixelRatio||1, 2);
+    en = innerWidth; boy = innerHeight;
+    c.width = en*op; c.height = boy*op;
+    c.style.width = en+'px'; c.style.height = boy+'px';
+    x.setTransform(op,0,0,op,0,0);
+    const alan = en*boy;
+    P   = govdeUret(Math.round(Math.min(alan/190, 9000)));
+    toz = new Array(Math.round(Math.min(alan/5200, 900))).fill(0).map(() => ({
+      x:Math.random()*en, y:Math.random()*boy, z:Math.random(), f:Math.random()*Math.PI*2 }));
+  }
+
+  addEventListener('resize', kur);
+  addEventListener('pointermove', e => { fare.x=e.clientX; fare.y=e.clientY; fare.var=true; });
+  addEventListener('pointerleave', () => { fare.var=false; });
+
+  let t = 0;
+  function kare(){
+    t += azHareket ? 0 : 0.0052;
+
+    x.fillStyle = '#08070a';
+    x.fillRect(0,0,en,boy);
+
+    /* arka toz — derinlik hissi */
+    x.fillStyle = '#e8e4dc';
+    for (const n of toz){
+      const px = n.x + Math.sin(t*0.5 + n.f)*(10+n.z*26);
+      const py = n.y + Math.cos(t*0.38 + n.f)*(7+n.z*16);
+      x.globalAlpha = 0.03 + n.z*0.07;
+      x.fillRect(px, py, 1, 1);
+    }
+
+    /* gövde */
+    const dön = t*0.42;
+    const sn = Math.sin(dön), cs = Math.cos(dön);
+    /* Figür iki sütunun arasındaki boşluğa oturur, ekranın ortasına
+       değil: sağdaki metnin üstüne binmesin. Dar ekranda sütunlar
+       akışa döndüğü için ortaya kayar. */
+    const dar = en < 860;
+    const ox = dar ? en*0.5 : (326 + (en - 72 - 380)) / 2;
+    const oy = boy*0.50;
+    const ölçek = Math.min(en, boy) * (dar ? 0.21 : 0.255);
+
+    for (const p of P){
+      // y ekseni dönüşü
+      const X = p.X*cs - p.Z*sn;
+      const Z = p.X*sn + p.Z*cs;
+      // hafif nefes: yüzey durağan durmasın
+      const n = Math.sin(t*1.5 + p.f) * 0.012 * p.j;
+      const persp = 1 / (2.5 - Z*0.85);
+      let px = ox + (X + n) * ölçek * persp * 2.5;
+      let py = oy - (p.Y + n) * ölçek * persp * 2.5;
+
+      // imleç kuvveti — üründeki "hover = kuvvet" davranışının karşılığı
+      if (fare.var){
+        const dx = px-fare.x, dy = py-fare.y, d2 = dx*dx+dy*dy;
+        if (d2 < 30000){
+          const k = (1 - d2/30000) * 34;
+          const d = Math.sqrt(d2) || 1;
+          px += dx/d*k; py += dy/d*k;
+        }
+      }
+
+      // Derinlik hem boyutu hem parlaklığı sürüyor: arkadaki noktalar
+      // söner, öndekiler keskinleşir. Tek renk, yalnız değer değişiyor.
+      const yakin = (Z + 1) * 0.5;
+      x.globalAlpha = 0.10 + yakin*0.62;
+      const r = 0.55 + yakin*1.35;
+      x.fillRect(px, py, r, r);
+    }
+
+    x.globalAlpha = 1;
+    requestAnimationFrame(kare);
+  }
+
+  kur();
+  requestAnimationFrame(kare);
+})();
+</script>
+</body>
+</html>
