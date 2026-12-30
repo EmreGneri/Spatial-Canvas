@@ -31,10 +31,15 @@ a{color:inherit}
 
 /* İLK EKRAN: form solda taşar, sağ taraf boş kalır. Boşluk başlığındır. */
 .ilk{position:relative;height:100vh;height:100svh;min-height:600px;overflow:hidden}
-#form{position:absolute;inset:0;width:100%;height:100%;display:block}
+#form{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#form.tutuldu{cursor:grabbing}
+#form:focus-visible{outline-offset:-3px}
+.ipucu{position:absolute;z-index:1;left:48px;bottom:48px;margin:0;font:400 12px/1 var(--mono);color:var(--mine);pointer-events:none;transition:opacity .4s}
+.acik .ipucu,.dondu .ipucu,.form-yok .ipucu{opacity:0}
 .ilk::before{content:"";position:absolute;inset:auto 0 0;height:16vh;z-index:1;pointer-events:none;background:linear-gradient(#08070a00,var(--zemin))}
 .form-yok #form{background:url(kare/form.jpg) -17vw 0/auto 100% no-repeat}
-.ust{position:absolute;inset:0 0 auto;z-index:2;display:flex;justify-content:space-between;align-items:baseline;padding:32px 48px}
+.ust{position:absolute;inset:0 0 auto;z-index:2;display:flex;justify-content:space-between;align-items:baseline;padding:32px 48px;pointer-events:none}
+.ust a{pointer-events:auto}
 .ad{font:500 17px/1 var(--mono);letter-spacing:.06em}
 .ust a{font:400 13px/1 var(--mono);text-underline-offset:5px;text-decoration-color:var(--kenar)}
 .ust a:hover{text-decoration-color:currentColor}
@@ -77,10 +82,11 @@ dt{font:400 13px/1 var(--mono);color:var(--rontgen);margin-bottom:18px}
 dd{margin:0;max-width:34ch;font-size:17px;line-height:1.55;text-wrap:pretty}
 
 @media (max-width:1180px) and (min-width:901px){
-  .ust{padding-inline:32px}.efektler{left:32px;width:208px}.metin{right:32px}.ayrinti{padding-inline:32px;gap:40px}
+  .ust{padding-inline:32px}.ipucu{left:32px}.efektler{left:32px;width:208px}.metin{right:32px}.ayrinti{padding-inline:32px;gap:40px}
 }
 @media (max-width:900px){
   .ust{padding:22px 20px}
+  .ipucu{left:20px;top:58px;bottom:auto}
   .form-yok #form{background-position:42% 40px;background-size:auto 56%}
   .metin{inset:auto 0 0;width:auto;display:block;padding:0 20px 28px}
   h1{font-size:clamp(34px,10.4vw,60px)}
@@ -103,11 +109,13 @@ dd{margin:0;max-width:34ch;font-size:17px;line-height:1.55;text-wrap:pretty}
 </head>
 <body>
 <main class="ilk">
-  <canvas id="form" aria-hidden="true"></canvas>
+  <canvas id="form" tabindex="0" role="img" aria-label="Organic form made of points. Drag it, or use the arrow keys, to rotate."></canvas>
   <header class="ust">
     <span class="ad">spatial-canvas</span>
     <a href="https://github.com/EmreGneri/Spatial-Canvas">Source on GitHub</a>
   </header>
+
+  <p class="ipucu" aria-hidden="true">Drag to rotate</p>
 
   <div class="metin">
     <h1><span>Turns a flat </span><span>photo or video </span><span class="ic">into a spatial </span><span class="ic">scene.</span></h1>

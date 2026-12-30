@@ -218,7 +218,9 @@
 
   const az = matchMedia('(prefers-reduced-motion: reduce)');
   const d = { en: 1, boy: 1, pr: 1, mod: 0, once: 0, gecis: 1, fx: 0, fy: 0, hx: 0, hy: 0, g: 0, gh: 0, oran: 1, t: 40, gorunur: true,
-    acik: 0, p: 0, sira: -1, metinSol: 0, panelSag: 0 };
+    acik: 0, p: 0, sira: -1,
+    /* elle döndürme: açılar ve henüz uygulanmamış pay */
+    don: [0, 0, 0], pay: [0, 0, 0], tut: false, yatir: false, kay: [0, 0], metinSol: 0, panelSag: 0 };
   const metin = document.querySelector('.metin'), panel = document.querySelector('.efektler');
   const olc = () => {
     const k = tuval.getBoundingClientRect(); d.en = k.width; d.boy = k.height;
@@ -244,14 +246,20 @@
     const a = d.t * .055, e = .22, c = Math.cos(a), s = Math.sin(a), ce = Math.cos(e), se = Math.sin(e);
     const R = [c, s, 0, -s, c, 0, 0, 0, 1];
     /* z'de küçük salınım + y'de yavaş dönüş */
-    const yr = .55 * Math.sin(a) + (d.gecis < 1 && !az.matches ? .7 * Math.sin(Math.PI * d.gecis) ** 2 : 0), cy = Math.cos(yr), sy = Math.sin(yr);
-    const M = new Float32Array([cy * ce, se, -sy * ce, -cy * se, ce, sy * se, sy, 0, cy]);
+    const yr = .55 * Math.sin(a) + (d.gecis < 1 && !az.matches ? .7 * Math.sin(Math.PI * d.gecis) ** 2 : 0);
+    /* elle verilen açı kendi salınımının üstüne biner: Rz(yatış) Rx(eğim) Ry(dönüş) */
+    const [dy, dx, dz] = d.don, cY = Math.cos(yr + dy), sY = Math.sin(yr + dy), cX = Math.cos(dx), sX = Math.sin(dx), cZ = Math.cos(dz), sZ = Math.sin(dz);
+    const M = new Float32Array(9);
+    [[ce, se, 0], [-se, ce, 0], [0, 0, 1]].forEach(([x, y, z], i) => {
+      const x1 = cY * x + sY * z, z1 = -sY * x + cY * z, y2 = cX * y - sX * z1, z2 = sX * y + cX * z1;
+      M[i * 3] = cZ * x1 - sZ * y2; M[i * 3 + 1] = sZ * x1 + cZ * y2; M[i * 3 + 2] = z2;
+    });
     const kur = (P) => {
       gl.useProgram(P.p); const u = P.u;
       gl.uniform1f(u.uT, d.t); gl.uniformMatrix4fv(u.uPV, false, PV); gl.uniformMatrix3fv(u.uM, false, M);
       gl.uniform1f(u.uGecis, d.gecis); if (u.uKam) gl.uniform3f(u.uKam, kx, ky, Z);
       gl.uniform2f(u.uRes, tuval.width, tuval.height); gl.uniform2f(u.uFare, d.fx, d.fy); gl.uniform1f(u.uFareG, d.g);
-      gl.uniform2f(u.uKay, genis ? 2 * merkez / d.en - 1 : .10, genis ? ara(-.07, 0) : ara(.33, .22));
+      d.kay = [genis ? 2 * merkez / d.en - 1 : .10, genis ? ara(-.07, 0) : ara(.33, .22)]; gl.uniform2f(u.uKay, d.kay[0], d.kay[1]);
       gl.uniform1f(u.uOlcek, genis ? olcek : Math.min(1.0, yan * ara(1.42, 1.72))); if (u.uPR) gl.uniform1f(u.uPR, d.pr);
       /* yazı sütunlarının sınırları, kırpma uzayında */
       gl.uniform1f(u.uSolX, genis ? 2 * (d.metinSol - 24) / d.en - 1 : 2); gl.uniform1f(u.uSagX, genis ? ara(-1.5, 2 * (d.panelSag + 4) / d.en - 1) : -9);
@@ -274,16 +282,51 @@
     if (d.gecis === 1 && d.sira >= 0) { const i = d.sira; d.sira = -1; basla(i); }
     d.p = az.matches ? d.acik : d.p + (d.acik - d.p) * (1 - Math.exp(-dt / 210));
     d.hx += (d.fx - d.hx) * .04; d.hy += (d.fy - d.hy) * .04; d.g += (d.gh - d.g) * .08;
+    /* OrbitControls sönümü, uygulamadakiyle aynı: her karede kalan payın %8'i */
+    const k = az.matches ? 1 : 1 - Math.pow(.92, dt / 16.7); let donuyor = d.tut;
+    for (let i = 0; i < 3; i++) { const a = d.pay[i] * k; d.don[i] += a; d.pay[i] -= a; if (Math.abs(d.pay[i]) > 1e-4) donuyor = true; }
+    d.don[1] = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, d.don[1]));
     /* yavaş makinede nokta azalt. Eşik 30 Hz'in (33 ms) üstünde: pil tasarrufunda
        tarayıcı zaten 30 fps verir, o durumda nokta azaltmak bir şey kazandırmaz. */
     ort += (dt - ort) * .05; if (ort > 42 && d.oran > .35) { d.oran *= .8; ort = 16; }
     ciz();
-    if (d.gorunur && (!az.matches || d.gecis < 1)) iste();
+    if (d.gorunur && (!az.matches || d.gecis < 1 || donuyor)) iste();
   };
   const iste = () => { if (!istek) istek = requestAnimationFrame(dongu); };
   addEventListener('resize', () => { olc(); iste(); });
-  addEventListener('pointermove', (e) => { if (e.pointerType === 'touch' || az.matches) return;
-    d.fx = e.clientX / d.en * 2 - 1; d.fy = 1 - e.clientY / d.boy * 2; d.gh = 1; }, { passive: true });
+  /* DÖNDÜRME, Spatial Canvas'taki gibi: sürükle = döndür, Shift+sürükle = yatır.
+     Ölçü OrbitControls'ünki: ekran boyu kadar sürükleme bir tam tur. */
+  const cevir = (x, y, yatir) => {
+    const b = 2 * Math.PI / d.boy;
+    if (yatir) d.pay[2] -= x * b; else { d.pay[0] += x * b; d.pay[1] += y * b; }
+    if (!istek) { son = performance.now(); iste(); }
+  };
+  let oncekiX = 0, oncekiY = 0;
+  /* yatırma: imleç formun merkezi etrafında dönerken form onu izler (Engine.setupMouse) */
+  const merkezAcisi = (x, y) => { const k = tuval.getBoundingClientRect();
+    return Math.atan2(k.top + (1 - d.kay[1]) / 2 * d.boy - y, x - (d.kay[0] + 1) / 2 * d.en); };
+  tuval.addEventListener('mousedown', (e) => e.preventDefault()); /* yazı seçilmesin */
+  tuval.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !e.isPrimary) return;
+    tuval.setPointerCapture(e.pointerId); d.tut = true; d.yatir = e.shiftKey; d.gh = 0; oncekiX = e.clientX; oncekiY = e.clientY;
+    tuval.classList.add('tutuldu');
+  });
+  tuval.addEventListener('pointermove', (e) => {
+    if (!d.tut || !e.isPrimary) return;
+    if (d.yatir) { const f = merkezAcisi(e.clientX, e.clientY) - merkezAcisi(oncekiX, oncekiY); d.pay[2] += Math.atan2(Math.sin(f), Math.cos(f)); cevir(0, 0); }
+    else cevir(e.clientX - oncekiX, e.clientY - oncekiY); oncekiX = e.clientX; oncekiY = e.clientY;
+    document.documentElement.classList.add('dondu');
+  });
+  const birak = () => { d.tut = false; tuval.classList.remove('tutuldu'); };
+  tuval.addEventListener('pointerup', birak); tuval.addEventListener('pointercancel', birak); tuval.addEventListener('lostpointercapture', birak);
+  tuval.addEventListener('keydown', (e) => {
+    const y = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!y) return;
+    e.preventDefault(); cevir(y[0] * d.boy / 24, y[1] * d.boy / 24, e.shiftKey);
+  });
+  /* sürüklerken imleç formu ne iter ne de kamerayı kaydırır, yalnız çevirir */
+  addEventListener('pointermove', (e) => { if (e.pointerType === 'touch' || az.matches || d.tut) return;
+    const k = tuval.getBoundingClientRect();
+    d.fx = e.clientX / d.en * 2 - 1; d.fy = 1 - (e.clientY - k.top) / d.boy * 2; d.gh = 1; }, { passive: true });
   document.addEventListener('pointerleave', () => { d.gh = 0; });
   new IntersectionObserver(([g]) => { d.gorunur = g.isIntersecting; if (d.gorunur) { son = performance.now(); iste(); } }).observe(tuval);
   const basla = (i) => { if (i === d.mod) return; d.once = d.mod; d.mod = i; d.gecis = 0; iste(); };
