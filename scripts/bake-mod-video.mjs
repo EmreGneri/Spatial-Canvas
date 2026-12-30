@@ -1,5 +1,5 @@
 /**
- * AÇILIŞ SAHNESİNİN MOD KLİPLERİNİ BASAR → landing/kare/*.mp4 + *.webm
+ * MOD KLİPLERİNİ BASAR → landing/kare/*.mp4 + *.jpg (poster)
  *
  * NEDEN: landing kartları durağan jpg'di. Ürün gerçek zamanlı bir render
  * motoru; altı modu fotoğrafla göstermek onu olduğundan ölü gösteriyordu.
@@ -8,16 +8,21 @@
  * hareket YALNIZ kameranın yavaş yörüngesinden geliyor — parçacıklara
  * sahte bir canlılık eklenmiyor.
  *
- * bake-mod-onizleme.mjs ile aynı kırpma (%58 orta pencere) ve aynı arayüz
- * gizleme kuralını kullanır, böylece klipler kapaklarla aynı kadrajda olur.
+ * GİRDİ: landing/kare/form.jpg, yani landing'deki organik formun bir karesi.
+ * Motora sıradan bir fotoğraf gibi yüklenir; derinliği ürün kendisi çıkarır.
  *
  * ÇALIŞTIRMA — önce `npm run dev`, sonra:
  *     node scripts/bake-mod-video.mjs
+ * Süreyi yarılamak için iki parça halinde, aynı anda:
+ *     SC_MODLAR=points,ascii,neon node scripts/bake-mod-video.mjs &
+ *     SC_MODLAR=solid,splat,crystal node scripts/bake-mod-video.mjs & wait
  *
  * Geliştirme aracıdır; `npm run verify` bunu çalıştırmaz (tarayıcı + ffmpeg).
  */
 import { createRequire } from 'node:module';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
 const require = createRequire(import.meta.url);
@@ -33,16 +38,24 @@ if (!existsSync(CHROME)) {
 }
 
 const ADRES  = process.env.SC_ADRES ?? 'http://localhost:5173/';
-const MODLAR = ['Point Cloud', 'ASCII', 'Neon', 'Solid', 'Splat', 'Crystal'];
-const DOSYA  = ['points', 'ascii', 'neon', 'solid', 'splat', 'crystal'];
+const HEPSI  = { points: 'Point Cloud', ascii: 'ASCII', neon: 'Neon', solid: 'Solid', splat: 'Splat', crystal: 'Crystal' };
+const DOSYA  = (process.env.SC_MODLAR ?? Object.keys(HEPSI).join(',')).split(',');
+const MODLAR = DOSYA.map((d) => HEPSI[d]);
+const KOK    = fileURLToPath(new URL('../', import.meta.url));
+const GORSEL = process.env.SC_GORSEL ?? `${KOK}landing/kare/form.jpg`;
+const CIKTI  = process.env.SC_CIKTI ?? `${KOK}landing/kare`;
+/* 8:5 pencere; görselin kendi kenarını dışarıda bırakır. */
+const KIRP   = process.env.SC_KIRP ?? '656:410:376:245';
 const SANIYE = Number(process.env.SC_SANIYE ?? 5);   // mod başına yörünge
-/* YÖRÜNGE GENLİĞİ. 300 px denendi: döngünün ortasında sahne profile
-   dönüyor ve kart ince bir dilime iniyor. 110 px, sahneyi yüz yüze
-   kalacağı aralıkta tutuyor — ölçüldü, kart hep okunur kalıyor. */
-const PIKSEL = Number(process.env.SC_PIKSEL ?? 110);
+/* YÖRÜNGE GENLİĞİ. 110 px'te formun yan yüzü açılıyor ve görülmeyen tarafı
+   yırtık çıkıyor; 70 px yüz yüze aralıkta kalıyor. */
+const PIKSEL = { points: 70, ascii: 70, neon: 70, splat: 70, solid: 24, crystal: 24 };
+/* solid ve crystal kapalı yüzey çizer: derinlik sıçramasında yüzey perde gibi
+   uzar, o yüzden yörüngeleri dar. */
+const CRF    = { points: 27, ascii: 31, neon: 31, solid: 25, splat: 25, crystal: 26 };
 const EN = 1440, BOY = 900;
 
-const kayitDizin = `${tmpdir()}/sc-mod-video-${Date.now()}`;
+const kayitDizin = `${tmpdir()}/sc-mod-video-${Date.now()}-${process.pid}`;
 mkdirSync(kayitDizin, { recursive: true });
 
 const tarayici = await chromium.launch({
@@ -65,15 +78,21 @@ const tarayici = await chromium.launch({
  * kayıtta yörünge her zaman videonun SONUNDA olduğu için `-sseof` ile
  * sondan kırpmak yeter — hizalama hesabı kalmıyor.
  */
-const ciktilar = [];
+/* Tek bağlam, mod başına ayrı sayfa: modeller önbellekten gelir, kayıt yine ayrı. */
+const baglam = await tarayici.newContext({
+  viewport: { width: EN, height: BOY },
+  recordVideo: { dir: kayitDizin, size: { width: EN, height: BOY } },
+});
+/* Büyük maske modeli (172 MB) klip için gerekmez; inerken kare hızını düşürüyor. */
+await baglam.route(/huggingface\.co|hf\.co/, (r) => r.abort());
+mkdirSync(CIKTI, { recursive: true });
 for (let i = 0; i < MODLAR.length; i++) {
-  const baglam = await tarayici.newContext({
-    viewport: { width: EN, height: BOY },
-    recordVideo: { dir: kayitDizin, size: { width: EN, height: BOY } },
-  });
   const sayfa = await baglam.newPage();
-  await sayfa.goto(ADRES, { waitUntil: 'networkidle', timeout: 120000 });
-  await sayfa.waitForTimeout(12000);
+  await sayfa.goto(ADRES, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  await sayfa.waitForSelector('canvas', { timeout: 20000 });
+  await sayfa.waitForTimeout(3000);
+  await sayfa.locator('input[type=file][accept*="image"]').first().setInputFiles(GORSEL);
+  await sayfa.waitForTimeout(6000);          // derinlik çıkarımı + parçacıkların oturması
 
   if (i === 0) {
     const gl = await sayfa.evaluate(() => {
@@ -119,17 +138,23 @@ for (let i = 0; i < MODLAR.length; i++) {
   await arayuz(false);
   await sayfa.waitForTimeout(400);
   const bas = Date.now();
-  await yorunge(SANIYE * 1000, PIKSEL);
+  await yorunge(SANIYE * 1000, PIKSEL[DOSYA[i]]);
   const sure = (Date.now() - bas) / 1000;
   // arayuz(true) YOK: son kare yörüngenin son karesi olsun, arayüz geri gelmesin.
   await sayfa.close();
-  const yol = await sayfa.video().path();
-  await baglam.close();
-  ciktilar.push({ ad: DOSYA[i], yol, sure });
-  console.log(`${DOSYA[i].padEnd(8)} ${sure.toFixed(1)} sn · ${yol.split('/').pop()}`);
+  /* saveAs kaydın kapanmasını bekler. path() beklemiyor; yarım webm'de süre
+     bilgisi olmadığı için -sseof yok sayılıp videonun BAŞI kesiliyordu. */
+  const yol = `${kayitDizin}/${DOSYA[i]}.webm`;
+  await sayfa.video().saveAs(yol);
+  /* Son SANIYE kadarı alınır, ileri-geri birleştirilir: döngü zıplamaz. */
+  const mp4 = `${CIKTI}/${DOSYA[i]}.mp4`;
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-sseof', `-${SANIYE}`, '-i', yol, '-filter_complex',
+    `crop=${KIRP},scale=528:330:flags=lanczos,split[a][b];[b]reverse[c];[a][c]concat=n=2,format=yuv420p`,
+    '-c:v', 'libx264', '-crf', String(CRF[DOSYA[i]]), '-preset', 'slow', '-movflags', '+faststart', '-an', mp4]);
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', mp4, '-frames:v', '1', '-q:v', '3', `${CIKTI}/${DOSYA[i]}.jpg`]);
+  console.log(`${DOSYA[i].padEnd(8)} ${sure.toFixed(1)} sn yörünge`);
 }
 
-await tarayici.close();
-writeFileSync(`${kayitDizin}/ciktilar.json`, JSON.stringify(ciktilar, null, 2));
-console.log(`\nham kayıtlar: ${kayitDizin}`);
-console.log(`liste: ${kayitDizin}/ciktilar.json`);
+/* Klipler yazıldı. Kapanış bazen asılı kalıyor; en çok 5 sn beklenir. */
+await Promise.race([tarayici.close(), new Promise((r) => setTimeout(r, 5000))]);
+process.exit(0);

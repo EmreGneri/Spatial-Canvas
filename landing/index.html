@@ -4,355 +4,133 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>spatial-canvas</title>
-<meta name="description" content="A tool that turns your photo or video into a spatial scene, in the browser. Six render modes, 3D training, PNG · WebM · PLY output. Your image never leaves your computer.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500&display=swap" rel="stylesheet">
+<meta name="description" content="Turns a flat photo or video into a spatial scene, in the browser. Six render modes, 3D training, PNG, WebM and PLY output. Your image never leaves your computer.">
+<link rel="icon" href="data:,">
+<link rel="preload" href="font/IBMPlexSans-400-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-/* ────────────────────────────────────────────────────────────────
-   JETONLAR — src/ui/tema.ts ile birebir. Uygulamayla aynı deri:
-   hue yok, yarıçap yok, iki ses.
-   ──────────────────────────────────────────────────────────────── */
+/* Plex yerel (OFL, font/OFL.txt). Google Fonts sayfayı bekletiyordu: ölçümde
+   dört yüklemenin ikisi 7 sn'de bitmedi. */
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(font/IBMPlexMono-400-latin.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(font/IBMPlexMono-500-latin.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url(font/IBMPlexSans-400-latin.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Sans";font-weight:500;font-display:swap;src:url(font/IBMPlexSans-500-latin.woff2) format("woff2")}
+/* Deri src/ui/tema.ts'ten: kemik, kozmik siyah, keskin köşe, iki ses.
+   Ek tonlar Zeynep'in 26 Aralık panosundan örneklendi: diş minesi,
+   kararmış metal, röntgen yeşili. */
 :root{
-  --zemin:#08070a;
-  --yuzey1:#0b0a0e;
-  --yuzey2:#111016;
-  --metin:#e8e4dc;
-  --solgun:#a9a49a;
-  --silik:#7a756c;
-  --kenar:rgba(232,228,220,.18);
-  --kenar-guclu:rgba(232,228,220,.30);
-  /* TEK VURGU. Moodboard'ın dördü (Luma, Spline x2, Krea) fiilen
-     monokrom; tek renk sinyali warm. Bu değer tahmin değil: açılış
-     sahnesinin kendi render'larından ölçüldü — altı modun baskın
-     doygun hue'su 350° (küre) ve 200° (binalar); warm olanı alındı.
-     Parlaklığı eski --solgun ile aynı tutuldu (kontrast 7.8 / 8.1),
-     yani hiyerarşi değişmiyor, yalnız hue ekleniyor. */
-  --vurgu:#c8939c;
+  --zemin:#08070a; --kemik:#e8e4dc; --mine:#b9b3a4; --rontgen:#a9bdb0;
+  --kenar:rgba(232,228,220,.22);
   --mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
   --sans:"IBM Plex Sans",-apple-system,"Segoe UI",sans-serif;
 }
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--zemin);color:var(--metin);overflow:hidden}
+html,body{margin:0;background:var(--zemin);color:var(--kemik)}
+body{font:400 15px/1.6 var(--sans)}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--rontgen);outline-offset:3px}
 
-/* Sahne — tam ekran, arayüz onun üstünde (axon düzeni). */
-canvas#alan{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0}
+#form{position:fixed;inset:0;width:100%;height:100%;display:block}
+.form-yok #form{background:url(kare/form.jpg) center/cover}
 
-/* GREN + TARAMA ÇİZGİSİ — uygulamadaki body::before/::after'ın aynısı.
-   Tüm arayüzün üstünde, yalnız tuvalin değil. */
-body::after{content:'';position:fixed;inset:0;z-index:99;pointer-events:none;opacity:.14;mix-blend-mode:overlay;
-  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
-body::before{content:'';position:fixed;inset:0;z-index:98;pointer-events:none;opacity:.10;
-  background:repeating-linear-gradient(180deg,rgba(0,0,0,.55) 0 1px,transparent 1px 3px)}
+.sayfa{position:relative;height:100vh;height:100dvh;overflow:hidden;pointer-events:none;
+  display:grid;grid-template:auto minmax(0,1fr)/264px minmax(0,1fr) 360px;column-gap:32px;padding:28px 32px 0}
+.sayfa a,.sayfa button,.modlar{pointer-events:auto}
 
-/* İKİ SES.
-   Makine: mono · büyük harf · geniş aralık — durum, başlık, sayı, künye.
-   İnsan:  sans · cümle düzeni — okunup karar verilen her şey.
-   Komut:  mono · ÇERÇEVELİ, asla dolgulu değil; ekranda tek tam güçte. */
-.makine{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--silik);line-height:1.5}
-.insan{font-family:var(--sans);font-size:13px;letter-spacing:0;color:var(--metin);line-height:1.65}
+.ust{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;padding-bottom:28px}
+.ad{font:500 17px/1 var(--mono);letter-spacing:.06em}
+.ust a{font:400 13px/1 var(--mono);text-underline-offset:5px;text-decoration-color:var(--kenar)}
+.ust a:hover{text-decoration-color:currentColor}
 
-.arayuz{position:fixed;inset:0;z-index:2;pointer-events:none}
-.arayuz a{color:inherit;text-decoration:none;pointer-events:auto}
-
-/* künye */
-.kunye{position:absolute;top:26px;left:26px}
-.kunye .ad{font-family:var(--mono);font-size:12px;letter-spacing:.18em;color:var(--metin)}
-.kunye .alt{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--silik);margin-top:6px}
-
-/* sayaç — altı mod */
-.sayac{position:absolute;top:24px;right:26px;width:40px;height:40px;border:1px solid var(--kenar);
-  display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px;color:var(--metin);background:var(--yuzey1)}
-
-/* komut */
-.komut{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:0 16px;
-  font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.18em;
-  border:1px solid var(--metin);color:var(--metin);background:transparent;cursor:pointer;
-  transition:border-color 120ms ease,color 120ms ease,background 120ms ease}
-.komut:hover{background:rgba(232,228,220,.07)}
-.komut.sakin{border-color:rgba(232,228,220,.26);color:var(--solgun)}
-.komut.sakin:hover{border-color:var(--kenar-guclu);color:var(--metin)}
-
-/* sol sütun — modlar, gerçek motor kareleri */
-.modlar{position:absolute;left:26px;top:150px;bottom:26px;width:300px;overflow-y:auto;pointer-events:auto;scrollbar-width:none}
+/* sol: altı mod. Her satır formun malzemesini değiştirir. */
+.modlar{grid-row:2;overflow-y:auto;scrollbar-width:none;margin:0;padding:0 0 32px;list-style:none}
 .modlar::-webkit-scrollbar{display:none}
-.mod{padding:14px 0;border-top:1px solid var(--kenar)}
-.mod:first-child{border-top:0;padding-top:0}
-.kare{display:block;width:100%;aspect-ratio:192/120;border:1px solid var(--kenar);background:#000;
-  position:relative;overflow:hidden;filter:saturate(.9);transition:border-color 200ms ease,filter 200ms ease}
-.kare video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.mod:hover .kare{border-color:var(--vurgu);filter:saturate(1)}
-.mod .satir{display:flex;justify-content:space-between;gap:14px;margin-top:9px;align-items:baseline}
-.mod .sol{font-family:var(--sans);font-size:12.5px;color:var(--metin)}
-.mod .sag{font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--silik);text-align:right}
+.mod{display:block;width:100%;margin:0 0 20px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:inherit}
+.mod video{display:block;width:100%;aspect-ratio:8/5;object-fit:cover;background:#000}
+.satir{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-top:8px}
+.satir b{font-weight:500}
+.satir i{font:400 12px/1.4 var(--mono);color:var(--mine);text-align:right}
+.mod[aria-pressed=true] .satir b::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;background:var(--rontgen);vertical-align:1px}
 
-/* sağ sütun — metin */
-.metin{position:absolute;right:72px;top:50%;transform:translateY(-50%);width:380px;pointer-events:auto}
-.metin section{margin-bottom:30px}
-.metin section:last-child{margin-bottom:0}
-.metin h2{margin:0 0 11px;font-family:var(--mono);font-size:9.5px;text-transform:uppercase;letter-spacing:.18em;color:var(--vurgu);font-weight:400}
-.metin p{margin:0 0 11px;font-family:var(--sans);font-size:13px;line-height:1.65;color:var(--metin)}
-.metin p:last-child{margin-bottom:0}
-.metin p.ikincil{color:var(--solgun);font-size:12.5px}
-.metin ul{margin:0;padding:0;list-style:none}
-.metin li{font-family:var(--sans);font-size:13px;line-height:1.9;color:var(--metin);display:flex;gap:10px}
-.metin li::before{content:'—';color:var(--silik);flex:none}
-.metin .baglanti{display:block;font-family:var(--mono);font-size:10px;text-transform:uppercase;letter-spacing:.18em;
-  color:var(--solgun);margin:7px 0;transition:color 160ms ease}
-.metin .baglanti:hover{color:var(--vurgu)}
-.eylem{margin-top:22px;display:flex;gap:10px;flex-wrap:wrap}
+/* sağ: önce tek cümle ve tek eylem, altında ayrıntı */
+.metin{grid-column:3;grid-row:2;align-self:end;padding-bottom:40px}
+h1{margin:0 0 16px;font:400 31px/1.2 var(--sans);letter-spacing:-.012em;text-wrap:balance}
+.metin p{margin:0;color:var(--mine);text-wrap:pretty}
+.komut{display:inline-flex;align-items:center;min-height:48px;margin:24px 0 36px;padding:0 22px;border:1px solid var(--kemik);
+  font:500 14px/1 var(--mono);letter-spacing:.04em;text-decoration:none;background:rgba(8,7,10,.6)}
+.komut:hover{background:var(--kemik);color:var(--zemin)}
+dl{margin:0;display:grid;grid-template-columns:76px 1fr;row-gap:14px}
+dt{font:400 13px/1.75 var(--mono);color:var(--rontgen)}
+dd{margin:0;font-size:14px;color:var(--kemik)}
 
-/* alt künye */
-.dipnot{position:absolute;left:26px;bottom:0;display:none}
-
-@media (max-width:1180px){
-  .metin{right:26px;width:330px}
+@media (max-width:1180px) and (min-width:901px){
+  .sayfa{grid-template-columns:208px minmax(0,1fr) 330px;column-gap:24px;padding-inline:24px}
+  h1{font-size:27px}
 }
-/* DAR EKRAN. Uygulamadaki dersin aynısı: sabit sütunlar telefona sığmıyor,
-   sayfa akışa döner ve kaydırılır. Sahne arkada kalır. */
-@media (max-width:860px){
-  /* height:100% + overflow:auto gövdeyi ayrı bir kaydırıcı yapıyordu:
-     sayfa normal akmıyor, window kaydırması çalışmıyordu. */
-  html,body{height:auto;overflow:visible}
-  .arayuz{position:static;inset:auto;pointer-events:auto}
-  canvas#alan{position:fixed;opacity:.28}
-  .kunye,.sayac,.modlar,.metin{position:static;width:auto;transform:none;inset:auto}
-  .kunye{padding:26px 22px 0}
-  .sayac{display:none}
-  .metin{padding:30px 22px 0}
-  .modlar{padding:30px 22px 40px;overflow:visible;display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  .mod{border-top:0;padding:0}
+@media (min-width:901px) and (max-height:720px){ .komut{margin:18px 0 22px} h1{font-size:26px} dl{row-gap:8px} }
+/* Dar ekran: ilk ekran form + cümle + eylem, sonra modlar, sonra ayrıntı. */
+@media (max-width:900px){
+  #form{position:absolute;height:100svh}
+  .sayfa{display:block;height:auto;overflow:visible;padding:22px 20px 0}
+  .giris{min-height:calc(100svh - 67px);display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;padding-bottom:28px}
+  .metin{padding:0;display:contents}
+  .komut{margin:22px 0 0}
+  .modlar{display:grid;grid-template-columns:1fr 1fr;gap:24px 14px;padding:28px 0;overflow:visible}
+  .mod{margin:0}
+  .satir{display:block}
+  .satir i{display:block;text-align:left}
+  dl{padding:12px 0 56px}
 }
 </style>
 </head>
 <body>
-<canvas id="alan"></canvas>
+<canvas id="form" aria-hidden="true"></canvas>
 
-<div class="arayuz">
-
-  <div class="kunye">
-    <div class="ad">spatial-canvas</div>
-    <div class="alt">spatial render · in the browser</div>
-  </div>
-
-  <div class="sayac">06</div>
-
-  <!-- SOL SÜTUN. Klipler uydurma değil: her biri uygulamanın açılış
-       sahnesinin o moddaki gerçek motor çıktısı (scripts/bake-mod-video.mjs).
-       Sahne duruyor; hareketin tamamı kameranın yavaş yörüngesi. Klipler
-       ileri-geri birleştirildi, böylece döngü başa dönerken zıplamıyor.
-       Poster, o klibin kendi ilk karesi — video açılırken kayma olmasın. -->
-  <div class="modlar">
-    <div class="mod">
-      <span class="kare"><video src="kare/points.mp4" poster="kare/points.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">Point Cloud</span><span class="sag">147K points</span></div>
-    </div>
-    <div class="mod">
-      <span class="kare"><video src="kare/ascii.mp4" poster="kare/ascii.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">ASCII</span><span class="sag">character grid</span></div>
-    </div>
-    <div class="mod">
-      <span class="kare"><video src="kare/neon.mp4" poster="kare/neon.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">Neon</span><span class="sag">edge outline</span></div>
-    </div>
-    <div class="mod">
-      <span class="kare"><video src="kare/solid.mp4" poster="kare/solid.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">Solid</span><span class="sag">shell · ao</span></div>
-    </div>
-    <div class="mod">
-      <span class="kare"><video src="kare/splat.mp4" poster="kare/splat.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">Splat</span><span class="sag">gaussian splats</span></div>
-    </div>
-    <div class="mod">
-      <span class="kare"><video src="kare/crystal.mp4" poster="kare/crystal.jpg"
-        autoplay muted loop playsinline preload="metadata"></video></span>
-      <div class="satir"><span class="sol">Crystal</span><span class="sag">refraction · facets</span></div>
-    </div>
-  </div>
+<div class="sayfa">
+  <header class="ust">
+    <span class="ad">spatial-canvas</span>
+    <a href="https://github.com/EmreGneri/Spatial-Canvas">Source on GitHub</a>
+  </header>
 
   <div class="metin">
-    <section>
-      <h2>[what]</h2>
-      <p>Turns a flat photo or video into a spatial scene. Depth is estimated, the image opens into volume, and it is redrawn in six different materials.</p>
-      <p class="ikincil">No install. Runs in the browser.</p>
-    </section>
-
-    <section>
-      <h2>[how]</h2>
-      <ul>
-        <li>Drop your image</li>
-        <li>Pick a mode</li>
-        <li>Orbit, adjust, export</li>
-      </ul>
-    </section>
-
-    <section>
-      <h2>[stance]</h2>
-      <p>The depth and mask models download into your browser and run there. <strong style="font-weight:500">Your image never leaves your computer.</strong></p>
-      <p class="ikincil">The first visit waits while the models download; the screen says what is downloading.</p>
-    </section>
-
-    <section>
-      <h2>[output]</h2>
-      <p class="ikincil">PNG · WebM · PLY · 3D training · AR preview</p>
-    </section>
-
-    <section>
-      <h2>[connect]</h2>
-      <a class="baglanti" href="https://github.com/EmreGneri/Spatial-Canvas">Source → GitHub</a>
-      <div class="eylem">
-        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
-        <a class="komut sakin" href="https://github.com/EmreGneri/Spatial-Canvas">Code</a>
-      </div>
-    </section>
+    <div class="giris">
+      <h1>Turns a flat photo or video into a spatial scene.</h1>
+      <p>Depth is estimated, the image opens into volume, and you redraw it in six materials.</p>
+      <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
+    </div>
+    <dl>
+      <dt>how</dt><dd>Drop an image, pick a mode, orbit, export.</dd>
+      <dt>where</dt><dd>In your browser, nothing to install. The models download to you, so the first visit takes a moment. Your image never leaves your computer.</dd>
+      <dt>out</dt><dd>PNG, WebM, PLY, 3D training, AR preview.</dd>
+    </dl>
   </div>
 
+  <!-- Klipler gerçek motor çıktısı: scripts/bake-mod-video.mjs -->
+  <ul class="modlar" aria-label="Render modes"></ul>
 </div>
 
+<script src="form.js"></script>
 <script>
-/* AZ HAREKET. Kartlar kendiliğinden oynuyor. Kullanıcı hareketi azaltmak
-   istediyse poster karesinde dursunlar; poster zaten o klibin ilk karesi,
-   yani hiçbir bilgi kaybolmuyor. Hero tuvali de aynı tercihi okuyor. */
-if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  for (const v of document.querySelectorAll('.kare video')) {
-    v.removeAttribute('autoplay');
-    v.pause();
-  }
-}
-</script>
-
-<script>
-/* ────────────────────────────────────────────────────────────────
-   HERO — dönen nokta bulutu.
-   Ürünün kendi Point Cloud modunun yankısı, uydurma bir dekor değil:
-   gerçek bir 3B gövde, perspektifle yansıtılıyor, tek renk, hue yok.
-   WebGL değil 2D canvas — tek iş nokta çizmek, ve bir landing
-   sayfasının GPU bağlamı tutması için sebep yok; araç zaten isteyecek.
-   ──────────────────────────────────────────────────────────────── */
-(function(){
-  const c = document.getElementById('alan');
-  const x = c.getContext('2d', { alpha:false });
-  const azHareket = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let en=0, boy=0, op=1, P=[], toz=[], fare={x:-9e9,y:-9e9,var:false};
-
-  /* Gövde: bir gövde + bir baş + omuz kavsi. Portre silüeti, çünkü
-     aracın asıl konusu insan görüntüsü (beden–teknoloji). */
-  function govdeUret(adet){
-    const p = [];
-    for (let i=0; i<adet; i++){
-      const u = Math.random();
-      const f = Math.random()*Math.PI*2;
-      let X,Y,Z;
-      if (u < 0.28){                                  // baş
-        const t = Math.acos(2*Math.random()-1);
-        const r = 0.42 * (0.93 + Math.random()*0.07);
-        X = r*Math.sin(t)*Math.cos(f);
-        Y = 0.72 + r*Math.cos(t)*0.98;
-        Z = r*Math.sin(t)*Math.sin(f)*0.86;
-      } else if (u < 0.36){                           // boyun
-        const h = Math.random();
-        const r = 0.17 * (0.9 + Math.random()*0.1);
-        X = r*Math.cos(f);
-        Y = 0.34 - h*0.16;
-        Z = r*Math.sin(f)*0.9;
-      } else {                                        // omuz + gövde
-        const h = Math.random();
-        // Omuz hızla açılır, gövde aşağı doğru yavaş genişler: kardan
-        // adam değil büst silueti.
-        const genislik = 0.22 + 0.80*Math.pow(h, 0.34);
-        const r = genislik * (0.88 + Math.random()*0.12);
-        X = r*Math.cos(f);
-        Y = 0.22 - h*1.24;
-        Z = r*Math.sin(f)*0.50;
-      }
-      p.push({ X, Y, Z, f:Math.random()*Math.PI*2, j:0.5+Math.random()*0.5 });
-    }
-    return p;
-  }
-
-  function kur(){
-    op = Math.min(devicePixelRatio||1, 2);
-    en = innerWidth; boy = innerHeight;
-    c.width = en*op; c.height = boy*op;
-    c.style.width = en+'px'; c.style.height = boy+'px';
-    x.setTransform(op,0,0,op,0,0);
-    const alan = en*boy;
-    P   = govdeUret(Math.round(Math.min(alan/190, 9000)));
-    toz = new Array(Math.round(Math.min(alan/5200, 900))).fill(0).map(() => ({
-      x:Math.random()*en, y:Math.random()*boy, z:Math.random(), f:Math.random()*Math.PI*2 }));
-  }
-
-  addEventListener('resize', kur);
-  addEventListener('pointermove', e => { fare.x=e.clientX; fare.y=e.clientY; fare.var=true; });
-  addEventListener('pointerleave', () => { fare.var=false; });
-
-  let t = 0;
-  function kare(){
-    t += azHareket ? 0 : 0.0052;
-
-    x.fillStyle = '#08070a';
-    x.fillRect(0,0,en,boy);
-
-    /* arka toz — derinlik hissi */
-    x.fillStyle = '#e8e4dc';
-    for (const n of toz){
-      const px = n.x + Math.sin(t*0.5 + n.f)*(10+n.z*26);
-      const py = n.y + Math.cos(t*0.38 + n.f)*(7+n.z*16);
-      x.globalAlpha = 0.03 + n.z*0.07;
-      x.fillRect(px, py, 1, 1);
-    }
-
-    /* gövde */
-    const dön = t*0.42;
-    const sn = Math.sin(dön), cs = Math.cos(dön);
-    /* Figür iki sütunun arasındaki boşluğa oturur, ekranın ortasına
-       değil: sağdaki metnin üstüne binmesin. Dar ekranda sütunlar
-       akışa döndüğü için ortaya kayar. */
-    const dar = en < 860;
-    const ox = dar ? en*0.5 : (326 + (en - 72 - 380)) / 2;
-    const oy = boy*0.50;
-    const ölçek = Math.min(en, boy) * (dar ? 0.21 : 0.255);
-
-    for (const p of P){
-      // y ekseni dönüşü
-      const X = p.X*cs - p.Z*sn;
-      const Z = p.X*sn + p.Z*cs;
-      // hafif nefes: yüzey durağan durmasın
-      const n = Math.sin(t*1.5 + p.f) * 0.012 * p.j;
-      const persp = 1 / (2.5 - Z*0.85);
-      let px = ox + (X + n) * ölçek * persp * 2.5;
-      let py = oy - (p.Y + n) * ölçek * persp * 2.5;
-
-      // imleç kuvveti — üründeki "hover = kuvvet" davranışının karşılığı
-      if (fare.var){
-        const dx = px-fare.x, dy = py-fare.y, d2 = dx*dx+dy*dy;
-        if (d2 < 30000){
-          const k = (1 - d2/30000) * 34;
-          const d = Math.sqrt(d2) || 1;
-          px += dx/d*k; py += dy/d*k;
-        }
-      }
-
-      // Derinlik hem boyutu hem parlaklığı sürüyor: arkadaki noktalar
-      // söner, öndekiler keskinleşir. Tek renk, yalnız değer değişiyor.
-      const yakin = (Z + 1) * 0.5;
-      x.globalAlpha = 0.10 + yakin*0.62;
-      const r = 0.55 + yakin*1.35;
-      x.fillRect(px, py, r, r);
-    }
-
-    x.globalAlpha = 1;
-    requestAnimationFrame(kare);
-  }
-
-  kur();
-  requestAnimationFrame(kare);
-})();
+const MODLAR = [
+  ['points', 'Point Cloud', '147K points'], ['ascii', 'ASCII', 'character grid'], ['neon', 'Neon', 'edge outline'],
+  ['solid', 'Solid', 'closed shell'], ['splat', 'Splat', 'gaussian splats'], ['crystal', 'Crystal', 'refraction'],
+];
+const liste = document.querySelector('.modlar');
+const azHareket = matchMedia('(prefers-reduced-motion: reduce)').matches;
+MODLAR.forEach(([dosya, ad, not], i) => {
+  const li = document.createElement('li');
+  li.innerHTML = `<button class="mod" type="button" aria-pressed="${i === 0}">
+    <video src="kare/${dosya}.mp4" poster="kare/${dosya}.jpg" ${azHareket ? '' : 'autoplay'} muted loop playsinline preload="metadata" aria-hidden="true"></video>
+    <span class="satir"><b>${ad}</b><i>${not}</i></span></button>`;
+  const dugme = li.firstElementChild;
+  const sec = () => {
+    liste.querySelectorAll('.mod').forEach((m) => m.setAttribute('aria-pressed', String(m === dugme)));
+    window.formMalzeme?.(i);
+  };
+  dugme.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') sec(); });
+  dugme.addEventListener('focus', sec);
+  dugme.addEventListener('click', sec);
+  liste.append(li);
+});
 </script>
 </body>
 </html>
