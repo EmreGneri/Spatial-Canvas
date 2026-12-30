@@ -29,107 +29,147 @@ body{font:400 15px/1.6 var(--sans)}
 a{color:inherit}
 :focus-visible{outline:2px solid var(--rontgen);outline-offset:3px}
 
-#form{position:fixed;inset:0;width:100%;height:100%;display:block}
-.form-yok #form{background:url(kare/form.jpg) center/cover}
-
-.sayfa{position:relative;height:100vh;height:100dvh;overflow:hidden;pointer-events:none;
-  display:grid;grid-template:auto minmax(0,1fr)/264px minmax(0,1fr) 360px;column-gap:32px;padding:28px 32px 0}
-.sayfa a,.sayfa button,.modlar{pointer-events:auto}
-
-.ust{grid-column:1/-1;display:flex;justify-content:space-between;align-items:baseline;padding-bottom:28px}
+/* İLK EKRAN: form solda taşar, sağ taraf boş kalır. Boşluk başlığındır. */
+.ilk{position:relative;height:100vh;height:100svh;min-height:600px;overflow:hidden}
+#form{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ilk::before{content:"";position:absolute;inset:auto 0 0;height:16vh;z-index:1;pointer-events:none;background:linear-gradient(#08070a00,var(--zemin))}
+.form-yok #form{background:url(kare/form.jpg) -17vw 0/auto 100% no-repeat}
+.ust{position:absolute;inset:0 0 auto;z-index:2;display:flex;justify-content:space-between;align-items:baseline;padding:32px 48px}
 .ad{font:500 17px/1 var(--mono);letter-spacing:.06em}
 .ust a{font:400 13px/1 var(--mono);text-underline-offset:5px;text-decoration-color:var(--kenar)}
 .ust a:hover{text-decoration-color:currentColor}
 
-/* sol: altı mod. Her satır formun malzemesini değiştirir. */
-.modlar{grid-row:2;overflow-y:auto;scrollbar-width:none;margin:0;padding:0 0 32px;list-style:none}
-.modlar::-webkit-scrollbar{display:none}
-.mod{display:block;width:100%;margin:0 0 20px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:inherit}
-.mod video{display:block;width:100%;aspect-ratio:8/5;object-fit:cover;background:#000}
+.metin{position:absolute;z-index:1;right:48px;top:0;bottom:0;width:min(37vw,560px);
+  display:flex;flex-direction:column;justify-content:space-between;padding:21vh 0 48px;pointer-events:none}
+.metin>*{pointer-events:auto}
+h1{margin:0;font:400 clamp(38px,4.3vw,66px)/1.05 var(--sans);letter-spacing:-.032em}
+h1 span{display:block;white-space:nowrap}
+h1 .ic{padding-left:1.55em}
+.alt p{margin:0 0 28px;max-width:34ch;color:var(--mine);text-wrap:pretty}
+.dugmeler{display:flex;flex-wrap:wrap;gap:12px}
+.komut{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;border:1px solid var(--kemik);border-radius:0;
+  font:500 14px/1 var(--mono);letter-spacing:.04em;text-decoration:none;color:var(--kemik);background:rgba(8,7,10,.6);cursor:pointer}
+.komut:hover{background:var(--kemik);color:var(--zemin)}
+.komut.sakin{border-color:var(--kenar)}
+.komut.sakin:hover{border-color:var(--kemik);background:rgba(8,7,10,.6);color:var(--kemik)}
+
+/* EFEKTLER: düğmeyle açılan, kendi içinde kayan liste */
+.efektler{position:absolute;z-index:1;left:48px;top:84px;bottom:0;width:248px;overflow-y:auto;overscroll-behavior:contain;
+  scrollbar-width:none;margin:0;padding:8px 0 72px;list-style:none;visibility:hidden;
+  -webkit-mask-image:linear-gradient(#0000,#000 8px,#000 calc(100% - 96px),#0000);mask-image:linear-gradient(#0000,#000 8px,#000 calc(100% - 96px),#0000);
+  transition:visibility 0s .4s}
+.efektler::-webkit-scrollbar{display:none}
+.efektler li{transform:translateX(-300px);transition:transform .38s cubic-bezier(.5,0,.8,.3)}
+.acik .efektler{visibility:visible;transition-delay:0s}
+.acik .efektler li{transform:none;transition:transform .75s cubic-bezier(.16,1,.3,1) calc(var(--i)*55ms)}
+.mod{display:block;width:100%;margin:0 0 22px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:pointer;font:inherit}
+.mod:focus-visible{outline-offset:-2px}
+.mod video{display:block;width:100%;aspect-ratio:8/5;object-fit:cover;background:#000;opacity:.62;transition:opacity .3s}
+.mod:hover video,.mod[aria-pressed=true] video{opacity:1}
 .satir{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-top:8px}
 .satir b{font-weight:500}
 .satir i{font:400 12px/1.4 var(--mono);color:var(--mine);text-align:right}
 .mod[aria-pressed=true] .satir b::before{content:"";display:inline-block;width:7px;height:7px;margin-right:8px;background:var(--rontgen);vertical-align:1px}
 
-/* sağ: önce tek cümle ve tek eylem, altında ayrıntı */
-.metin{grid-column:3;grid-row:2;align-self:end;padding-bottom:40px}
-h1{margin:0 0 16px;font:400 31px/1.2 var(--sans);letter-spacing:-.012em;text-wrap:balance}
-.metin p{margin:0;color:var(--mine);text-wrap:pretty}
-.komut{display:inline-flex;align-items:center;min-height:48px;margin:24px 0 36px;padding:0 22px;border:1px solid var(--kemik);
-  font:500 14px/1 var(--mono);letter-spacing:.04em;text-decoration:none;background:rgba(8,7,10,.6)}
-.komut:hover{background:var(--kemik);color:var(--zemin)}
-dl{margin:0;display:grid;grid-template-columns:76px 1fr;row-gap:14px}
-dt{font:400 13px/1.75 var(--mono);color:var(--rontgen)}
-dd{margin:0;font-size:14px;color:var(--kemik)}
+/* AYRINTI: ilk ekranın altında */
+.ayrinti{margin:0;padding:20vh 48px 22vh;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:64px}
+dt{font:400 13px/1 var(--mono);color:var(--rontgen);margin-bottom:18px}
+dd{margin:0;max-width:34ch;font-size:17px;line-height:1.55;text-wrap:pretty}
 
 @media (max-width:1180px) and (min-width:901px){
-  .sayfa{grid-template-columns:208px minmax(0,1fr) 330px;column-gap:24px;padding-inline:24px}
-  h1{font-size:27px}
+  .ust{padding-inline:32px}.efektler{left:32px;width:208px}.metin{right:32px}.ayrinti{padding-inline:32px;gap:40px}
 }
-@media (min-width:901px) and (max-height:720px){ .komut{margin:18px 0 22px} h1{font-size:26px} dl{row-gap:8px} }
-/* Dar ekran: ilk ekran form + cümle + eylem, sonra modlar, sonra ayrıntı. */
 @media (max-width:900px){
-  #form{position:absolute;height:100svh}
-  .sayfa{display:block;height:auto;overflow:visible;padding:22px 20px 0}
-  .giris{min-height:calc(100svh - 67px);display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;padding-bottom:28px}
-  .metin{padding:0;display:contents}
-  .komut{margin:22px 0 0}
-  .modlar{display:grid;grid-template-columns:1fr 1fr;gap:24px 14px;padding:28px 0;overflow:visible}
+  .ust{padding:22px 20px}
+  .form-yok #form{background-position:42% 40px;background-size:auto 56%}
+  .metin{inset:auto 0 0;width:auto;display:block;padding:0 20px 28px}
+  h1{font-size:clamp(34px,10.4vw,60px)}
+  h1 .ic{padding-left:.9em}
+  .alt p{margin:18px 0 22px}
+  /* telefonda liste altta yatay kayar; başlık çekilir ki geçiş görünsün */
+  .metin h1,.metin p{transition:transform .5s cubic-bezier(.16,1,.3,1),opacity .25s}
+  .acik .metin h1,.acik .metin p{opacity:0;transform:translateY(24px);visibility:hidden}
+  .efektler{left:0;right:0;top:auto;bottom:96px;width:auto;display:flex;gap:14px;overflow:auto hidden;padding:4px 20px;scroll-snap-type:x proximity;scroll-padding:20px;
+    -webkit-mask-image:none;mask-image:none}
+  .efektler li{flex:0 0 184px;scroll-snap-align:start;transform:translateX(100vw)}
   .mod{margin:0}
   .satir{display:block}
   .satir i{display:block;text-align:left}
-  dl{padding:12px 0 56px}
+  .ayrinti{grid-template-columns:1fr;gap:40px;padding:64px 20px 80px}
+  dt{margin-bottom:10px}
 }
+@media (prefers-reduced-motion:reduce){ *{transition-duration:0s!important;transition-delay:0s!important} }
 </style>
 </head>
 <body>
-<canvas id="form" aria-hidden="true"></canvas>
-
-<div class="sayfa">
+<main class="ilk">
+  <canvas id="form" aria-hidden="true"></canvas>
   <header class="ust">
     <span class="ad">spatial-canvas</span>
     <a href="https://github.com/EmreGneri/Spatial-Canvas">Source on GitHub</a>
   </header>
 
   <div class="metin">
-    <div class="giris">
-      <h1>Turns a flat photo or video into a spatial scene.</h1>
+    <h1><span>Turns a flat </span><span>photo or video </span><span class="ic">into a spatial </span><span class="ic">scene.</span></h1>
+    <div class="alt">
       <p>Depth is estimated, the image opens into volume, and you redraw it in six materials.</p>
-      <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
+      <div class="dugmeler">
+        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
+        <button class="komut sakin" id="efekt-dugme" type="button" aria-expanded="false" aria-controls="efektler">Effects</button>
+      </div>
     </div>
-    <dl>
-      <dt>how</dt><dd>Drop an image, pick a mode, orbit, export.</dd>
-      <dt>where</dt><dd>In your browser, nothing to install. The models download to you, so the first visit takes a moment. Your image never leaves your computer.</dd>
-      <dt>out</dt><dd>PNG, WebM, PLY, 3D training, AR preview.</dd>
-    </dl>
   </div>
 
   <!-- Klipler gerçek motor çıktısı: scripts/bake-mod-video.mjs -->
-  <ul class="modlar" aria-label="Render modes"></ul>
-</div>
+  <ul class="efektler" id="efektler" aria-label="Effects" inert></ul>
+</main>
+
+<dl class="ayrinti">
+  <div><dt>how</dt><dd>Drop an image, pick a mode, orbit, export.</dd></div>
+  <div><dt>where</dt><dd>In your browser, nothing to install. The models download to you, so the first visit takes a moment. Your image never leaves your computer.</dd></div>
+  <div><dt>out</dt><dd>PNG, WebM, PLY, 3D training, AR preview.</dd></div>
+</dl>
 
 <script src="form.js"></script>
 <script>
-const MODLAR = [
+const EFEKTLER = [
   ['points', 'Point Cloud', '147K points'], ['ascii', 'ASCII', 'character grid'], ['neon', 'Neon', 'edge outline'],
   ['solid', 'Solid', 'closed shell'], ['splat', 'Splat', 'gaussian splats'], ['crystal', 'Crystal', 'refraction'],
 ];
-const liste = document.querySelector('.modlar');
-const azHareket = matchMedia('(prefers-reduced-motion: reduce)').matches;
-MODLAR.forEach(([dosya, ad, not], i) => {
+const ilk = document.querySelector('.ilk'), liste = document.getElementById('efektler'), kapi = document.getElementById('efekt-dugme');
+const azHareket = matchMedia('(prefers-reduced-motion: reduce)');
+EFEKTLER.forEach(([dosya, ad, not], i) => {
   const li = document.createElement('li');
+  li.style.setProperty('--i', i);
+  /* klip ancak liste açılınca iner */
   li.innerHTML = `<button class="mod" type="button" aria-pressed="${i === 0}">
-    <video src="kare/${dosya}.mp4" poster="kare/${dosya}.jpg" ${azHareket ? '' : 'autoplay'} muted loop playsinline preload="metadata" aria-hidden="true"></video>
+    <video data-src="kare/${dosya}.mp4" muted loop playsinline preload="none" aria-hidden="true"></video>
     <span class="satir"><b>${ad}</b><i>${not}</i></span></button>`;
   const dugme = li.firstElementChild;
-  const sec = () => {
+  dugme.addEventListener('click', () => {
     liste.querySelectorAll('.mod').forEach((m) => m.setAttribute('aria-pressed', String(m === dugme)));
+    dugme.scrollIntoView({ block: 'nearest', inline: 'center', behavior: azHareket.matches ? 'auto' : 'smooth' });
     window.formMalzeme?.(i);
-  };
-  dugme.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') sec(); });
-  dugme.addEventListener('focus', sec);
-  dugme.addEventListener('click', sec);
+  });
   liste.append(li);
+});
+function ac(acik) {
+  ilk.classList.toggle('acik', acik);
+  liste.inert = !acik;
+  kapi.setAttribute('aria-expanded', String(acik));
+  kapi.textContent = acik ? 'Close effects' : 'Effects';
+  liste.querySelectorAll('video').forEach((v) => {
+    if (acik && !v.src) { v.poster = v.dataset.src.replace('.mp4', '.jpg'); v.src = v.dataset.src; }
+    if (acik && !azHareket.matches) v.play().catch(() => {}); else v.pause();
+  });
+  window.formPanel?.(acik);
+}
+kapi.addEventListener('click', () => ac(kapi.getAttribute('aria-expanded') !== 'true'));
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || liste.inert) return;
+  const icerde = liste.contains(document.activeElement);
+  ac(false);
+  if (icerde) kapi.focus();
 });
 </script>
 </body>
