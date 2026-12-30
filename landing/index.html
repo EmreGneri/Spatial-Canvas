@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>spatial-canvas</title>
 <meta name="description" content="Turns a flat photo or video into a spatial scene, in the browser. Six render modes, 3D training, PNG, WebM and PLY output. Your image never leaves your computer.">
+<!-- Uygulama eskiden köktü ve ayarlarını adresten okur (/?preset=…). Böyle bir
+     bağlantı uygulamaya gider; reklam ve paylaşım ekleri burada kalır. -->
+<script>
+if (location.pathname === '/' && [...new URLSearchParams(location.search).keys()].some((k) => !/^(utm_|_vercel|fbclid$|gclid$|ref$)/.test(k)))
+  location.replace('/app' + location.search + location.hash);
+</script>
 <!-- adres /landing da olsa /landing/ da olsa dosyalar bulunsun -->
 <base href="/landing/">
 <link rel="icon" href="data:,">
@@ -139,7 +145,7 @@ dd{margin:0;max-width:34ch;font-size:17px;line-height:1.55;text-wrap:pretty}
     <div class="alt">
       <p>Depth is estimated, the image opens into volume, and you redraw it in six materials.</p>
       <div class="dugmeler">
-        <a class="komut" href="https://spatial-canvas-tau.vercel.app/">Open the tool</a>
+        <a class="komut" href="/app">Open the tool</a>
         <button class="komut sakin" id="efekt-dugme" type="button" aria-expanded="false" aria-controls="efektler">Effects</button>
       </div>
     </div>
