@@ -180,4 +180,29 @@ assert.equal(engine.metricPhotoGeometry,null,'video clears photo calibration');
   assert.ok(raised.slice(42,70).every((d,i)=>d===depth[42+i]),'subject depth unchanged');
   assert.deepEqual(subjectDepth(depth,new Float32Array(100)),depth,'no subject: depth unchanged');
 }
+// A photo keeps the two sides of a depth step apart: nothing hangs between a hand and the body behind it.
+{
+  const n=130, D=3.5, near=.7, far=.3, fill={cameraDistance:D,near:false,steepOnly:true};
+  // The step stands far from the centre, where the camera rays move it sideways the most.
+  const step=Float32Array.from({length:n*n},(_,i)=>i%n<14?near:far), z=d=>(d-.5)*2;
+  const between=projection=>{const out=[0,0,0,0];let c=0;for(let k=0;k<4000;k++){projection.project(k/4000,.37,out,0);if(out[2]>z(far)+1e-6&&out[2]<z(near)-1e-6)c++;}return c;};
+  assert.ok(between(createFullPhotoProjection(step,n,n,2,2,1.5,D))>10,'video keeps its blend');
+  const photo=createFullPhotoProjection(step,n,n,2,2,1.5,D,true);
+  assert.equal(between(photo),0,'no photo sample between the two surfaces');
+  const ramp=Float32Array.from({length:n*n},(_,i)=>.2+.5*(i%n)/n);
+  const smooth=[0,0,0,0], same=[0,0,0,0];
+  createFullPhotoProjection(ramp,n,n,2,2,1.5,D,true).project(.413,.37,smooth,0);createFullPhotoProjection(ramp,n,n,2,2,1.5,D).project(.413,.37,same,0);
+  assert.ok(smooth.every((v,i)=>Math.abs(v-same[i])<1e-9),'one surface is sampled as before');
+  const tall=(shell,part)=>{let c=0;for(let t=0;t<shell.indices.length;t+=3){const v=[...shell.indices.subarray(t,t+3)];if(part&&!v.every(part))continue;const d=v.map(i=>shell.positions[i*3+2]);if(Math.max(...d)-Math.min(...d)>.05)c++;}return c;};
+  const shell=buildMetricPhotoShell(photo,96,fill);
+  assert.ok(shell.indices.every(i=>i<shell.positions.length/3)&&shell.shell.length*3===shell.positions.length&&shell.uvs.length===shell.shell.length*2);
+  assert.equal(tall(shell),0,'no curtain across the step, also away from the centre');
+  // Three surfaces close together: the cells between them lie flat on the farthest one.
+  const three=Float32Array.from({length:n*n},(_,i)=>i%n<14?.8:i%n<17?.55:.2);
+  assert.equal(tall(buildMetricPhotoShell(createFullPhotoProjection(three,n,n,2,2,1.5,D,true),96,fill)),0,'no curtain between two far sides');
+  // A wall as steep as a step goes on, so it stays whole; from behind it does not stand before the room.
+  const wall=Float32Array.from({length:n*n},(_,i)=>Math.max(.1,.95-.06*(i%n))), front=buildMetricPhotoShell(createFullPhotoProjection(wall,n,n,2,2,1.5,D,true),96,fill), side=97*97;
+  assert.ok(tall(front,i=>i<side)>96*10,'a steep wall stays joined');
+  assert.equal(tall(front,i=>i>=side&&i<2*side),0,'its back is left open');
+}
 console.log('PASS calibrated photo planes, sphere, focal length, scale, crop, invalid pixels, shell alignment, and legacy fallback');

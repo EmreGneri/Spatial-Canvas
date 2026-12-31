@@ -88,10 +88,16 @@ for (let y = 70; y < 120; y++) for (let x = 85; x < 115; x++) {
 }
 const parts = buildHiddenSurface(hiddenSurfaceInput({ ...hand.input, mask: hand.mask }), undefined, true);
 assert.ok(parts.inner, 'the body goes on behind the hand');
-const behind = at(87, 95);
+const behind = at(87, 95), colour = (95 * 2 * parts.inner.rgbWidth + 87 * 2) * 3;
 assert.equal(parts.inner.covered[behind], 1);
-assert.ok(Math.abs(parts.inner.depth[behind] - 0.8) < 0.05 && parts.inner.rgb[behind * 3] > 0.8, 'at the depth and colour of the body');
+assert.ok(Math.abs(parts.inner.depth[behind] - 0.8) < 0.05 && parts.inner.rgb[colour] > 0.8, 'at the depth and colour of the body');
 assert.equal(parts.inner.covered[at(72, 60)], 0, 'the outline of the body uncovers the wall');
+
+// A small deep pocket in the body (between arm and waist) is not a surface that goes on behind the body.
+const pocket = scene();
+for (let y = 96; y < 102; y++) for (let x = 97; x < 105; x++) pocket.input.depth[at(x, y)] = 0.4;
+const pocketed = buildHiddenSurface(hiddenSurfaceInput({ ...pocket.input, mask: pocket.mask }), undefined, true);
+assert.ok(!pocketed.inner || pocketed.inner.covered.every(v => !v), 'a pocket is not continued');
 
 // Blurred contour pixels go to the side that the matte gives them; a long slope is left alone.
 const soft = scene({ blur: 3 });
@@ -100,6 +106,12 @@ for (let x = 60; x < 80; x++) {
   const d = settled[at(x, 100)], near = soft.mask[at(x, 100)] >= 0.3;
   assert.ok(near ? d > 0.7 : d < 0.4, `contour pixel ${x} hangs at ${d}`);
 }
+// The mask of the separated subject is wider than the outline of the depth: the blurred pixels lie further inside.
+const wide = soft.mask.map((_, i) => Number(Math.max(66 - i % w, i % w - 133, 36 - Math.floor(i / w)) <= 0));
+const inside = settleContour(soft.input.depth, wide, w, h, 4);
+for (let x = 69; x < 80; x++) assert.ok(inside[at(x, 100)] > 0.65, `subject pixel ${x} hangs at ${inside[at(x, 100)]}`);
+const kept0 = settleContour(soft.input.depth, wide, w, h, 4, new Float32Array(w * h).fill(1));
+assert.deepEqual(kept0, soft.input.depth, 'a surface known to be whole keeps its steep sides');
 const slope = Float32Array.from({ length: w * h }, (_, i) => (i % w) / w * 4 % 1.01 * 0.9);
 const kept = settleContour(slope, new Float32Array(w * h).fill(1), w, h);
 assert.equal(kept[at(25, 50)], slope[at(25, 50)]);

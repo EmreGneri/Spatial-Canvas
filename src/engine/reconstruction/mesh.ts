@@ -44,6 +44,10 @@ import { computeReferenceVideoBody, pencereyeTasi, type OrneklemePenceresi } fro
 import { buildSilhouette, localThickness } from './silhouette.ts';
 import {
   ANATOMIC_DEPTH_RATIO,
+  APART,
+  FACE_CORE,
+  PHOTO_STEEP,
+  sampleSurface,
   buildImportanceRemap,
   referenceVideoZSpan,
   computeBodyGeometry,
@@ -111,6 +115,10 @@ export interface ShellMeshOptions {
   edgeFillGuard?: Float32Array | null;
   /** Yerel kenar dökümü — sampleVolumePositions ile BİREBİR aynı ayar (yüzey hizası). */
   localEdgeFill?: boolean;
+  /** Yalnız fotoğraf: derinlik basamağının iki yanını ayrı tutar (el ile arkasındaki gövde arasına perde germez). */
+  splitSteps?: boolean;
+  /** Ölçülmüş özne kalınlığı — sampleVolumePositions ile BİREBİR aynı girdi (yüzey hizası). */
+  zSpan?: number;
 }
 
 export interface ShellMeshData {
@@ -165,7 +173,6 @@ export function buildShellMesh(
   // Gün B temizlik: ham depth buruşuk kağıt etkisi verir — Z hesabı öncesi
   // 3×3 box blur (ayrılabilir, kenar kelepçeli). Siluet/remap/kaide HAM
   // depth'ten beslenir (maske keskinliği korunur); parçacık yolu etkilenmez.
-  const smoothed = boxBlur3x3(depth, width, height);
   const depthScale = opts.depthScale ?? 0.7;
   const curvature = opts.curvature ?? DEFAULT_CURVATURE;
   const halfH = (opts.worldHeight ?? DEFAULT_WORLD_HEIGHT) / 2;
@@ -194,10 +201,13 @@ export function buildShellMesh(
   // kadrajın KISA kenarı biriminde ölçülür (yatay/karede bölen 1 — davranış
   // aynen korunur).
   const frameShortHalf = Math.min(halfW, halfH);
+  const siluetSpan = body ? (ANATOMIC_DEPTH_RATIO * 2 * Math.min(body.rx, body.ry)) / frameShortHalf : range;
   const zSpan = opts.referenceVideo
     ? referenceVideoZSpan(body, range, opts.referenceVideo.depthRatio)
-    : body ? (ANATOMIC_DEPTH_RATIO * 2 * Math.min(body.rx, body.ry)) / frameShortHalf : range;
+    : opts.zSpan ?? siluetSpan;
   const zUnit = zSpan / 2;
+  const unit = (zSpan * height) / (2 * halfH);
+  const smoothed = opts.splitSteps ? blurSurface(depth, width, height, APART / unit) : boxBlur3x3(depth, width, height);
   const wallZ = EDGE_WALL_Z * zUnit;
   const thinShellZ = THIN_SHELL_Z * zUnit;
   const minWallZ = MESH_MIN_WALL_Z * zUnit;
@@ -205,6 +215,10 @@ export function buildShellMesh(
   // -- 1. Köşe ızgarası: iç/dış + ön yüzey z --
   const inside = new Uint8Array(S * S);
   const zF = new Float32Array(S * S);
+  // Behind a photo's surface the cover follows at the part's own width: a flat one put a wall as deep as the
+  // whole person behind every finger.
+  const zB = new Float32Array(S * S).fill(wallZ);
+  const face = new Uint8Array(S * S);
   const wx = new Float32Array(S * S);
   const wy = new Float32Array(S * S);
   const uvc = new Float32Array(S * S * 2);
@@ -232,7 +246,8 @@ export function buildShellMesh(
       // Ön yüzey z — sampler.ts ile AYNI formül ailesi (yüzey hizası).
       // Depth yumuşatılmış haritadan örneklenir; ekstrüzyon depthScale ile
       // sönümlenir (kavis ölçeklenmez).
-      const d = bilinear(smoothed, width, height, xv, yv);
+      if (opts.edgeFillGuard && bilinear(opts.edgeFillGuard, width, height, xv, yv) > FACE_CORE) face[c] = 1;
+      const d = opts.splitSteps && !face[c] ? sampleSurface(smoothed, width, height, xv, yv, unit) : bilinear(smoothed, width, height, xv, yv);
       let z = (d - 0.5) * zSpan * depthScale;
       const wFg = smoothstep(MESH_FG_NEAR, MESH_FG_FAR, d);
       if (curvature > 0) {
@@ -245,12 +260,13 @@ export function buildShellMesh(
       }
       const zFront = z;
       const dPx = body ? bilinear(sil.dist, width, height, xv, yv) : 0;
+      const halfWidth = thick ? (bilinear(thick, width, height, xv, yv) / width) * 2 * halfW : Infinity;
       // Kenar dökümü (oval kaide sönümü + kadraj kenarı sönümü) — parçacık
       // formülünün birebir karşılığı; dist haritasının INF bölgeleri (iç
       // kısım/kadrajı dolduran ön plan) doğal olarak dökülmez.
       if (body && d1 > 0) {
         const dW = (dPx / width) * 2 * halfW;
-        const tW = thick ? (bilinear(thick, width, height, xv, yv) / width) * 2 * halfW : Infinity;
+        const tW = halfWidth;
         const band = Math.min(d1, MESH_BACK_FILL * tW);
         const fill = band > 0 ? (1 - Math.min(1, dW / band))
           * (opts.edgeFillGuard ? 1 - Math.min(1, Math.max(0, bilinear(opts.edgeFillGuard, width, height, xv, yv))) : 1) : 0;
@@ -276,6 +292,7 @@ export function buildShellMesh(
       z = Math.max(z, minWallZ);
       inside[c] = 1;
       zF[c] = Math.min(1, Math.max(-1, z));
+      if (opts.splitSteps) zB[c] = Math.max(wallZ, zF[c] - Math.min(-EDGE_WALL_Z * siluetSpan / 2, 2 * halfWidth));
     }
   }
   // İç köşe yok → siluet yok → kabuk yok.
@@ -294,6 +311,7 @@ export function buildShellMesh(
   const uvs = new Float32Array(K * 2 * 2);
   const normals = new Float32Array(K * 2 * 3);
   const shell = new Float32Array(K * 2);
+  const inFace = new Uint8Array(K * 2);
   let k = 0;
   for (let j = 0; j < S; j++) {
     for (let i = 0; i < S; i++) {
@@ -311,7 +329,8 @@ export function buildShellMesh(
       positions[o + 3] = x;
       positions[o + 4] = y;
       // Arka kapak, duvar düzleminde (EDGE_WALL_Z).
-      positions[o + 5] = wallZ;
+      positions[o + 5] = zB[c];
+      inFace[k * 2] = face[c];
       const q = k * 4;
       uvs[q] = u;
       uvs[q + 1] = v;
@@ -407,12 +426,42 @@ export function buildShellMesh(
     tris.push(b, a, a + 1, b, a + 1, b + 1);
   }
 
-  let indices: Uint32Array = new Uint32Array(tris);
+  let data: ShellMeshData = { positions, uvs, normals, shell, indices: new Uint32Array(tris) };
+  if (opts.splitSteps) data = flattenSteps(data, inFace);
   if (opts.layers && opts.layerGap) {
-    applyShellLayerGap(positions, uvs, opts.layers, opts.layerGap);
-    indices = layerShellIndices(indices, uvs, opts.layers);
+    applyShellLayerGap(data.positions, data.uvs, opts.layers, opts.layerGap);
+    data.indices = layerShellIndices(data.indices, data.uvs, opts.layers);
   }
-  return { positions, uvs, normals, shell, indices };
+  return data;
+}
+
+/** A front cell across a depth step is no surface: with corners of its own it continues the farther one. */
+function flattenSteps({ positions, uvs, normals, shell, indices }: ShellMeshData, inFace: Uint8Array): ShellMeshData {
+  const z = (v: number) => positions[v * 3 + 2];
+  const steep = (a: number, b: number) => Math.abs(z(a) - z(b))
+    > PHOTO_STEEP * Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1]);
+  const cells: number[] = [];
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = indices[t], b = indices[t + 1], c = indices[t + 2];
+    if (shell[a] && shell[b] && shell[c] && !(inFace[a] && inFace[b] && inFace[c]) && (steep(a, b) || steep(b, c) || steep(c, a))) cells.push(t);
+  }
+  if (!cells.length) return { positions, uvs, normals, shell, indices };
+  const count = shell.length, longer = (a: Float32Array, size: number) => {
+    const out = new Float32Array(a.length + cells.length * 3 * size); out.set(a); return out;
+  };
+  const out = { positions: longer(positions, 3), uvs: longer(uvs, 2), normals: longer(normals, 3), shell: longer(shell, 1), indices };
+  cells.forEach((t, k) => {
+    const corners = [...indices.subarray(t, t + 3)], far = corners.reduce((p, q) => z(q) < z(p) ? q : p);
+    corners.forEach((v, n) => {
+      const j = count + k * 3 + n;
+      out.positions.set([positions[v * 3], positions[v * 3 + 1], z(far)], j * 3);
+      out.uvs.set(uvs.subarray(v * 2, v * 2 + 2), j * 2);
+      out.normals.set(normals.subarray(far * 3, far * 3 + 3), j * 3);
+      out.shell[j] = 1;
+      indices[t + n] = j;
+    });
+  });
+  return out;
 }
 
 /**
@@ -435,6 +484,21 @@ function slope(
   if (hi) return (z[c + stride] - z[c]) / step;
   if (lo) return (z[c] - z[c - stride]) / step;
   return 0;
+}
+
+/** 3×3 mean that does not reach across a depth step. */
+function blurSurface(src: Float32Array, w: number, h: number, apart: number): Float32Array {
+  const out = new Float32Array(src.length);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, d = src[i];
+    let sum = 0, n = 0;
+    for (let b = Math.max(0, y - 1); b <= Math.min(h - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(w - 1, x + 1); a++) {
+      const v = src[b * w + a];
+      if (Math.abs(v - d) <= apart) { sum += v; n++; }
+    }
+    out[i] = sum / n;
+  }
+  return out;
 }
 
 /**

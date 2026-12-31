@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import {
   egitimBaslat, kameraMerkezi, sahneAc, yorunge, type Egitim, type EgitimMetrik,
 } from '../engine/reconstruction/egitim3dgs';
+import { downloadBlob } from '../engine/export';
 import { SAHNE_DOSYASI } from '../engine/reconstruction/sahneDosyasi';
 import {
   bindWheelZoom, boundedZoomFactor, bosAlanSiniri, cekimTuru, flyAxes, flyHizi, flySiniri, flyStepBirlesik,
@@ -474,12 +475,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
       const sonuc = await klipRenderEt(e, ev, {
         tur: deformChoice, kaydirici: bendStrength, fade: fadeOn, oran: klipOrani, sureSn: PAYLASIM_KLIP_SN,
       }, setKlipIlerleme, iptal.signal);
-      const url = URL.createObjectURL(sonuc.blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${dosya.name.replace(/\.[^.]+$/, '')}-${deformChoice}-${klipOrani.replace(':', 'x')}.${sonuc.kap}`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      downloadBlob(sonuc.blob, `${dosya.name.replace(/\.[^.]+$/, '')}-${deformChoice}-${klipOrani.replace(':', 'x')}.${sonuc.kap}`);
       const sure = Math.round((performance.now() - t0) / 1000);
       const kunye = kunyeMetni({
         surum: __APP_VERSION__,
@@ -518,12 +514,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
     if (!e || plyBusy) return;
     setPlyBusy(true);
     try {
-      const url = URL.createObjectURL(await e.plyBlob());
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${dosya.name.replace(/\.[^.]+$/, '')}-3dgs.ply`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      downloadBlob(await e.plyBlob(), `${dosya.name.replace(/\.[^.]+$/, '')}-3dgs.ply`);
       sayRef.current('3DGS .ply indirildi');
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

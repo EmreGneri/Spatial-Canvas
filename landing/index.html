@@ -215,5 +215,9 @@ addEventListener('keydown', (e) => {
   if (icerde) kapi.focus();
 });
 </script>
+<script>
+// Anonim sayaç: yalnız günlük açılış sayısı bir artar; çerez, kimlik ya da IP kaydı yok (src/sayac.ts).
+if (localStorage.getItem('sayma') !== '0') fetch('/api/sayac', { method: 'POST', body: 'tanitim', keepalive: true }).catch(() => {});
+</script>
 </body>
 </html>

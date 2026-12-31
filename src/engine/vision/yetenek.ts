@@ -35,6 +35,25 @@ export function yetenekOnbelleginiSifirla(): void {
   onbellek = null;
 }
 
+/**
+ * WebGPU açık ama ekran kartında değil, işlemcide mi koşuyor (lavapipe / SwiftShader)? Kartın Vulkan
+ * sürücüsü yokken Linux Firefox bunu sessizce yapar (bugzilla 2105249); derinlik o zaman çok geriden gelir.
+ */
+async function islemcideMi(): Promise<boolean> {
+  type Bagdastirici = { isFallbackAdapter?: boolean; info?: { isFallbackAdapter?: boolean } } | null;
+  const gpu = (globalThis.navigator as unknown as { gpu?: { requestAdapter(o: object): Promise<Bagdastirici> } })?.gpu;
+  const a = await gpu?.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  return !!(a?.info?.isFallbackAdapter ?? a?.isFallbackAdapter);
+}
+
+/** WebGPU'yu bu tarayıcıda açmanın yolu (2026-12-31 kaynakları: Firefox StaticPrefList, gpuweb durum sayfası). */
+export function webgpuIpucu(ua: string): string {
+  if (!/Linux/.test(ua) || /Android/.test(ua)) return 'Chrome/Edge güncel sürümde açılır.';
+  return /Firefox/.test(ua)
+    ? 'Firefox bunu Linux\'ta kapalı getirir: about:config adresinde dom.webgpu.enabled değerini true yap, tarayıcıyı yeniden başlat.'
+    : 'Linux\'ta Chrome bunu NVIDIA kartta yalnız Wayland oturumunda açar (sürücü 535 ve üstü).';
+}
+
 async function olc(): Promise<YetenekRaporu> {
   const webgpu = await webgpuKullanilabilir();
   // Canlı derinlik sidecar üzerinden de açılabilir (WebGPU'suz yol), o yüzden
@@ -49,13 +68,16 @@ async function olc(): Promise<YetenekRaporu> {
     sebep =
       'Tarayıcın WebGPU desteklemiyor: canlı video derinliği kapalı '
       + '(parlaklık vekili çalışır, gerçek geometri değildir) ve nesne tespiti kapalı. '
-      + 'Chrome/Edge güncel sürümde açılır.';
+      + webgpuIpucu(globalThis.navigator?.userAgent ?? '');
   } else if (!webgpu) {
     sebep =
       'WebGPU yok: nesne tespiti kapalı. Canlı derinlik yerel çıkarım '
       + 'üzerinden çalışıyor.';
   } else if (canli === 'kapali') {
     sebep = 'WebGPU var ama canlı derinlik açılamadı.';
+  } else if (await islemcideMi()) {
+    sebep = 'Tarayıcın ekran kartını değil işlemciyi kullanıyor: canlı derinlik çok geriden gelir. '
+      + 'Ekran kartı sürücüsünü (Linux\'ta Vulkan desteğiyle) kur ve tarayıcıyı yeniden başlat.';
   }
   return { webgpu, canliDerinlik: canli, tespit, sebep };
 }

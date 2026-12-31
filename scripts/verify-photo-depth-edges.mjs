@@ -90,11 +90,28 @@ assert.ok(lowOpaqueOff > 0, `vaka: saçak noktaları arkada opak (${lowOpaqueOff
 assert.equal(lowOpaqueOn, 0, 'düzeltme: arkada opak saçak noktası yok');
 assert.ok(opaqueOn >= opaqueOff * 0.97, `yüz/iç yüzey kapsaması korunur ${opaqueOn}/${opaqueOff}`);
 
+// 4b. Basamağın iki yanı ayrı yüzeydir: aradaki nokta havada kalmaz. Yüzün içi tek yüzey sayılır.
+{
+  const body = new Float32Array(W * H), step = new Float32Array(W * H);
+  for (let y = 10; y < 70; y++) for (let x = 10; x < 86; x++) { body[y * W + x] = 1; step[y * W + x] = x < 48 ? 0.2 : 0.9; }
+  const between = extra => {
+    const p = sampleVolumePositions(step, W, H, { ...opts, foregroundMask: body, localEdgeFill: true, zSpan: 1, ...extra });
+    let count = 0;
+    for (let k = 0; k < p.length; k += 4) if (p[k + 3] === 1 && Math.abs(p[k]) < 0.3 && Math.abs(p[k + 1]) < 0.3 && p[k + 2] > -0.25 && p[k + 2] < 0.35) count++;
+    return count;
+  };
+  const hanging = between({});
+  assert.ok(hanging > 0, 'vaka: basamakta havada kalan nokta var');
+  assert.equal(between({ photoEdgeCull: true }), 0, 'basamakta havada nokta yok');
+  assert.equal(between({ photoEdgeCull: true, edgeFillGuard: new Float32Array(W * H).fill(1) }), hanging, 'yüzün içi bölünmez');
+}
+
 // 5. Kablolar: fotoğraf iç geçişi karşıt çift kuralını, motor fotoğrafta kenar ayıklamayı kullanır; video kullanmaz.
 const src = readFileSync(new URL('../src/depth.ts', import.meta.url), 'utf8');
 assert.match(src, /const inside = limitDepthSlope\(normalized, outWidth, outHeight, subject, MAX_SLOPE_PER_PX, 4, true\)/);
 const engine = readFileSync(new URL('../src/engine/Engine.ts', import.meta.url), 'utf8');
 assert.match(engine, /photoEdgeCull: !this\.videoTexture/);
+assert.match(engine, /this\.photoData && !this\.videoTexture && this\.objectSeparation[^;]*\? settleContour\(data, mask, width, height, MASK_DILATE_RADIUS, yuz\) : data;/);
 for (const f of ['../src/engine/vision/liveDepth.ts', '../src/engine/vision/videoPrecompute.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /limitDepthSlope\([^)]*true\)/, `${f} çoğunlukta kalır`);
 }

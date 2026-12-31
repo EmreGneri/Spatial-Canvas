@@ -9,6 +9,8 @@ const STEP = 0.07;
 const PLAIN = 0.045;
 /** Depth difference across a few pixels that parts two surfaces of one object: a chin over hair, a hand over a coat. */
 const STEEP = 0.1;
+/** Tangent of the view angle (about 14 degrees) up to which a sheet behind a nearer part stays behind it. */
+const PEEK = 0.25;
 
 export interface HiddenSurfaceInput {
   depth: Float32Array; width: number; height: number;
@@ -127,6 +129,36 @@ function stepSides(depth: Float32Array, area: Uint8Array, w: number, h: number, 
   return { near, steps, far: flood(-1, Math.round(reach * 1.5), near).band };
 }
 
+/**
+ * Clears the pixels of `near` that a mere pocket shows through: a belt between arm and waist, a gap in the hair.
+ * What continues behind a nearer part is a surface of at least `least` pixels, and no smaller than what is made up
+ * from it; anything less, drawn wider, is a loose scrap.
+ */
+function dropPockets(near: Uint8Array, far: Uint8Array, w: number, h: number, least: number) {
+  const label = new Int32Array(w * h), sizes = [0], queue: number[] = [];
+  const around = (i: number) => {
+    const x = i % w;
+    return [x > 0 ? i - 1 : i, x < w - 1 ? i + 1 : i, i >= w ? i - w : i, i < w * (h - 1) ? i + w : i];
+  };
+  const spread = (area: Uint8Array, from: number) => {
+    for (let k = from; k < queue.length; k++) for (const j of around(queue[k])) {
+      if (!area[j] || label[j]) continue;
+      label[j] = label[queue[k]]; queue.push(j);
+    }
+  };
+  for (let i = 0; i < far.length; i++) if (far[i] && !label[i]) {
+    const from = queue.length;
+    label[i] = sizes.length; queue.push(i);
+    spread(far, from);
+    sizes.push(queue.length - from);
+  }
+  // The blurred contour between the two sides belongs to neither, so go through everything that is not far.
+  spread(far.map(v => Number(!v)), 0);
+  const wanted = sizes.map(() => 0);
+  for (let i = 0; i < near.length; i++) if (near[i]) wanted[label[i]]++;
+  return near.map((v, i) => Number(v && sizes[label[i]] >= Math.max(least, wanted[label[i]])));
+}
+
 const grow = (area: Uint8Array, w: number, h: number, radius: number) =>
   Uint8Array.from(box(Float32Array.from(area), w, h, Math.abs(radius), radius > 0 ? -1 : 1));
 
@@ -193,43 +225,56 @@ export function buildHiddenSurface(input: HiddenSurfaceInput, size = 384, textur
   for (let i = 0; i < depth.length; i++) packed[i * 3] = depth[i];
   // The estimate is only as good as its surroundings are plain. Carry their local deviation into the hole.
   const span = Math.max(2, Math.round(Math.max(w, h) * 0.02));
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x;
-    if (grown[i]) continue;
-    let sum = 0, count = 0;
-    for (const j of [Math.max(0, x - span) - x, Math.min(w - 1, x + span) - x,
-      (Math.max(0, y - span) - y) * w, (Math.min(h - 1, y + span) - y) * w]) {
-      if (grown[i + j]) continue;
-      for (let k = 0; k < 3; k++) sum += Math.abs(rgb[(i + j) * 3 + k] - rgb[i * 3 + k]);
-      count += 3;
+  const measure = (unknown: ArrayLike<number>) => {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (unknown[i]) continue;
+      let sum = 0, count = 0;
+      for (const j of [Math.max(0, x - span) - x, Math.min(w - 1, x + span) - x,
+        (Math.max(0, y - span) - y) * w, (Math.min(h - 1, y + span) - y) * w]) {
+        if (unknown[i + j]) continue;
+        for (let k = 0; k < 3; k++) sum += Math.abs(rgb[(i + j) * 3 + k] - rgb[i * 3 + k]);
+        count += 3;
+      }
+      packed[i * 3 + 1] = count ? sum / count : 0;
     }
-    packed[i * 3 + 1] = count ? sum / count : 0;
-  }
+  };
+  measure(grown);
   const filled = inpaintMaskedPhoto(rgb, w, h, grown), far = inpaintMaskedPhoto(packed, w, h, grown);
   const ramp = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)));
   let colours = filled, k = 1, inner: HiddenLayer | null = null;
   if (textured) {
     k = 2;
     const large = shrink(input.rgb, input.rgbWidth, input.rgbHeight, w * 2, h * 2);
-    colours = fillTexture(rgb, w, h, Uint8Array.from(grown), filled, large);
-    // On a plain background the smooth estimate is right, and patches could only add marks.
-    for (let i = 0; i < colours.length / 3; i++) {
-      const x = i % (w * 2), at = ((i - x) / (w * 2) >> 1) * w + (x >> 1);
-      if (!grown[at]) continue;
-      const t = ramp(far[at * 3 + 1], PLAIN * 0.35, PLAIN);
-      for (let c = 0; c < 3; c++) colours[i * 3 + c] = colours[i * 3 + c] * t + filled[at * 3 + c] * (1 - t);
-    }
-    // Behind a nearer part of the subject lies the rest of the subject. Those gaps are narrow: smooth is enough.
+    // On a plain surface the smooth estimate is right, and patches could only add marks.
+    const soften = (picture: Float32Array, smooth: Float32Array, share: (at: number) => number) => {
+      for (let i = 0; i < picture.length / 3; i++) {
+        const x = i % (w * 2), at = ((i - x) / (w * 2) >> 1) * w + (x >> 1), t = share(at);
+        if (t < 1) for (let c = 0; c < 3; c++) picture[i * 3 + c] = picture[i * 3 + c] * t + smooth[at * 3 + c] * (1 - t);
+      }
+      return picture;
+    };
+    colours = soften(fillTexture(rgb, w, h, Uint8Array.from(grown), filled, large), filled,
+      at => grown[at] ? ramp(far[at * 3 + 1], PLAIN * 0.35, PLAIN) : 1);
+    // Behind a nearer part of the subject lies the rest of the subject.
     const front = Uint8Array.from(depth, (d, i) => Number(!!near?.[i] && d - far[i * 3] > STEP));
     const sides = stepSides(depth, grow(front, w, h, -4), w, h, reach);
     if (sides.far.some(v => v)) {
       // On its outer side the same hand hides the background.
       const outline = stepsInside(Uint8Array.from(near!), w, h);
-      const part = grow(sides.near.map((v, i) => Number(v && sides.steps[i] < outline[i])), w, h, 2)
+      const other = Float32Array.from(sides.far, v => Number(!v));
+      measure(other);
+      const level = inpaintMaskedPhoto(packed, w, h, other), smooth = inpaintMaskedPhoto(rgb, w, h, other);
+      // Seen from the other side, a sheet far behind a narrow part would come out past the outline and float there.
+      const shown = sides.near.map((v, i) => Number(v && sides.steps[i] < outline[i]
+        && outline[i] > PEEK * h * (depth[i] - level[i * 3])));
+      const part = grow(dropPockets(shown, sides.far, w, h, reach * reach / 2), w, h, 2)
         .map((v, i) => Number(v && near![i] && !sides.far[i]));
-      const other = Float32Array.from(sides.far, v => Number(!v)), level = inpaintMaskedPhoto(packed, w, h, other);
+      // Only the uncovered surface itself may be continued: the nearer part must not print through.
       inner = { width: w, height: h, covered: part, depth: depth.map((d, i) => Math.min(level[i * 3], d - 0.004)),
-        rgb: inpaintMaskedPhoto(rgb, w, h, other), rgbWidth: w, rgbHeight: h };
+        rgb: soften(fillTexture(smooth, w, h, part, smooth, large, sides.far), smooth,
+          at => part[at] ? ramp(level[at * 3 + 1], PLAIN * 0.35, PLAIN) : Number(sides.far[at])),
+        rgbWidth: w * 2, rgbHeight: h * 2 };
     }
   }
   // A contour is a few pixels wide. Farther away the subject may simply curve, and must stay whole.

@@ -222,7 +222,7 @@ export interface VolumeSampleOptions {
   videoFlowConfidence?: Float32Array;
   /** Original-resolution segmentation for subpixel contour placement. */
   videoGuideMask?: VideoGuideMask;
-  /** Photo only: hide contour pixels that sit on the far side of a depth edge. */
+  /** Photo only: hide contour pixels that sit on the far side of a depth edge, and keep the two sides of a step apart. */
   photoEdgeCull?: boolean;
   /**
    * 0..1 at the input depth resolution: 1 switches the edge fill off. The fill band is sized
@@ -233,6 +233,8 @@ export interface VolumeSampleOptions {
   edgeFillGuard?: Float32Array;
   /** Photo only: size the edge fill from each part's own half-width (see LOCAL_FILL_ROLL). */
   localEdgeFill?: boolean;
+  /** Photo only: measured world depth of the subject (separatedSpan) instead of the silhouette's guess. */
+  zSpan?: number;
 }
 
 /**
@@ -372,15 +374,23 @@ export function sampleVolumePositions(
   // yönünün derinliğe sızmasıdır (yön bir sahne özelliği değildir).
   const zSpan = opts.referenceVideo
     ? referenceVideoZSpan(body, range, opts.referenceVideo.depthRatio)
-    : zSpanFromBody(body, depthWidth, depthHeight, halfH, range);
+    : opts.zSpan ?? zSpanFromBody(body, depthWidth, depthHeight, halfH, range);
   const zUnit = zSpan / 2;
   // KONTUR DERİNLİK KENARI (fotoğraf; MoGe yolunun KENAR_RTOL ayıklamasının eşdeğeri):
   // maskenin yumuşak saçağı siluetin 1-2 px dışına taşar ve orada arka plan derinliği
   // vardır. Bu pikseller opak özne noktası olunca öznenin arkasında saçılmış nokta ve
   // yandan bakınca arkaya uzayan perde oluyordu. Arka plan noktası gibi davranırlar.
+  // A point that stays but touches such a pixel lies on the subject: it reads the subject's depth there.
+  let surface = depth;
   if (opts.photoEdgeCull) {
     const cull = photoContourEdgePixels(depth, depthWidth, depthHeight, alpha, dist);
-    for (let i = 0; i < cull.length; i++) if (cull[i]) alpha[i] = 0;
+    surface = depth.slice();
+    for (let i = 0; i < cull.length; i++) if (cull[i]) {
+      alpha[i] = 0;
+      const x = i % depthWidth, y = (i - x) / depthWidth;
+      for (let b = Math.max(0, y - 1); b <= Math.min(depthHeight - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(depthWidth - 1, x + 1); a++)
+        surface[i] = Math.max(surface[i], depth[b * depthWidth + a]);
+    }
   }
 
   const referenceEdges = opts.referenceVideo && (opts.videoEdgeCleanup ?? 0) > 0
@@ -445,7 +455,8 @@ export function sampleVolumePositions(
       }
       const d = referenceEdges
         ? sampleBilinear(referenceEdges.depth, grid, grid, (x + 0.5) * grid / depthWidth - 0.5, (y + 0.5) * grid / depthHeight - 0.5)
-        : bil(depth, i);
+        : opts.photoEdgeCull && !(fillGuard && bil(fillGuard, i) > FACE_CORE)
+          ? sampleSurface(surface, depthWidth, depthHeight, x, y, (zSpan * depthHeight) / (2 * halfH)) : bil(surface, i);
       // Depth terimi: (d − 0.5)·zSpan — uzam siluet oranlıdır (range değil);
       // dünya z sözleşmesi [−1, +1] son kırpmada korunur.
       let z = (d - 0.5) * zSpan;
@@ -1074,6 +1085,34 @@ export function photoContourEdgePixels(depth: Float32Array, w: number, h: number
     if (mx - mn > PHOTO_EDGE_JUMP && mx - depth[i] > PHOTO_EDGE_JUMP * 0.4) out[i] = 1;
   }
   return out;
+}
+
+/**
+ * Depth between two pixels (rise over run, 87 degrees) from which they are two surfaces. The steepest face in
+ * 24 measurements reached 19, a hand before a body starts at about 40.
+ */
+export const APART = 20;
+/** Rise over run across one cell of a photo's shell from which it is a step. The steepest face in 19 measurements reached 10.4. */
+export const PHOTO_STEEP = 11;
+/** `edgeFillGuard` from which a point lies inside the face. The side of a nose is steep, and still one surface. */
+export const FACE_CORE = 0.99;
+
+/**
+ * Bilinear on one surface. Across a step the nearer pixel's surface: a mean would hang in the air between both.
+ * `unit`: pixels that one unit of depth is drawn at.
+ */
+export function sampleSurface(depth: Float32Array, w: number, h: number, x: number, y: number, unit: number): number {
+  const px = Math.max(0, Math.min(w - 1, x)), py = Math.max(0, Math.min(h - 1, y));
+  const x0 = Math.floor(px), y0 = Math.floor(py), fx = px - x0, fy = py - y0;
+  const right = x0 < w - 1 ? 1 : 0, down = y0 < h - 1 ? w : 0, i = y0 * w + x0;
+  const a = depth[i], b = depth[i + right], c = depth[i + down], d = depth[i + right + down];
+  const low = Math.min(a, b, c, d), high = Math.max(a, b, c, d);
+  if ((high - low) * unit <= APART) return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+  const middle = (low + high) / 2, near = (fy < 0.5 ? (fx < 0.5 ? a : b) : fx < 0.5 ? c : d) > middle;
+  let sum = 0, weight = 0;
+  const add = (value: number, share: number) => { if ((value > middle) === near) { sum += value * share; weight += share; } };
+  add(a, (1 - fx) * (1 - fy)); add(b, fx * (1 - fy)); add(c, (1 - fx) * fy); add(d, fx * fy);
+  return sum / weight;
 }
 
 export function sampleBilinear(

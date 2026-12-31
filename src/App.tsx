@@ -93,6 +93,7 @@ import {
   toPreset,
 } from './engine/preset';
 import { exportPly, exportPNG, exportWebM } from './engine/export';
+import { sayacGiris } from './sayac';
 import { buildFusionScene, captureKeyframes } from './engine/vision/videoPipe';
 import { captureGeneration, sourceErrorMessage } from './sourceGuard';
 
@@ -2374,6 +2375,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // Kütüphane kapakları sahneye bağlı: kaynak değişti, eskiler artık
       // bu sahneyi temsil etmiyor (bkz. presetOnizleme.ts).
       kaynakBelirle('kamera');
+      sayacGiris('kamera');
       // Tur 12 (şikayet 1): kamera da canlı renk dokusu olarak bağlanır —
       // önceki resmin hayaleti parçacıklarda kalmaz.
       lastPhotoRef.current = null;
@@ -2405,6 +2407,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     setCameraOn(false);
     setTrackerOn(false);
     setEgitimDosya(file);
+    sayacGiris('sahne');
     say(`3D sahne açılıyor · ${file.name}`);
   }
 
@@ -2438,6 +2441,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         // audio track; without a picture there is nothing to reconstruct.
         if (video.videoWidth === 0) throw new Error('görüntü izi çözülemedi');
         setVideoDosya(file);
+        sayacGiris('video');
         // Tur 12 (şikayet 1): video canlı renk dokusu olarak bağlanır —
         // resimden videoya geçişte parçacık renklerinde resim hayaleti kalmaz.
         lastPhotoRef.current = null;
@@ -2458,6 +2462,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       } else {
         const image = await loadImage(url);
         if (!isCurrent()) return;
+        sayacGiris('foto');
         await run(image, undefined, file); // EXIF yalnız bu fotoğrafın dosyasından okunur.
       }
     } catch (err) {
@@ -2779,6 +2784,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             setCameraOn(false);
             engineRef.current!.mediaType = 'synthetic';
             kaynakBelirle('sentetik');
+            sayacGiris('ornek');
             void acilisSahne();
           }}
         >
@@ -2841,6 +2847,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             teardownSource();
             setTrackerOn(false);
             setEgitimDosya(videoDosya);
+            sayacGiris('egitim');
             say(`3D eğitim başladı · ${videoDosya!.name}`);
           }}
           title={

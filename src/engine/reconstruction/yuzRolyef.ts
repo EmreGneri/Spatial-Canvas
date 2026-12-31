@@ -47,6 +47,8 @@ export interface YuzRolyefi {
    * `ust`un `(ust − pay)·ölçek + pay` ölçeklemesini aynen geçerli tutar.
    */
   duzlem?: Float32Array;
+  /** Forehead x, y, chin x, y and the true length between them, in units of the grid height. */
+  eksen?: readonly [number, number, number, number, number];
   /** Other faces of the same picture, each with its own anchor (yuzleriBirlestir). */
   digerleri?: YuzRolyefi[];
 }
@@ -193,6 +195,7 @@ export function yuzRolyefHaritasi(
   const dx = cene.x - alin.x, dy = cene.y - alin.y;
   const axis2 = dx * dx + dy * dy;
   if (!(axis2 > 4)) return null;
+  const eksen = [alin.x / h, alin.y / h, cene.x / h, cene.y / h, Math.sqrt(axis2 + ((cene.z - alin.z) * w) ** 2) / h] as const;
   const axisT = (x: number, y: number) => ((x - alin.x) * dx + (y - alin.y) * dy) / axis2;
   const jawStart = Math.max(0.55, Math.min(0.85,
     (axisT(pts[172].x, pts[172].y) + axisT(pts[397].x, pts[397].y)) / 2));
@@ -307,7 +310,7 @@ export function yuzRolyefHaritasi(
   }
   const duz0 = n ? alinDuz / n : zMed;
   for (let i = 0; i < duzlem.length; i++) duzlem[i] = agirlik[i] > 0 ? -(duzlem[i] - duz0) * w : 0;
-  if (!(ax > 2) || !(by > 2) || !(yuzY > 2) || n === 0) return { rel, agirlik, duzlem, otomatikGuc: otomatik ? guc : undefined };
+  if (!(ax > 2) || !(by > 2) || !(yuzY > 2) || n === 0) return { rel, agirlik, duzlem, eksen, otomatikGuc: otomatik ? guc : undefined };
   off /= n;
   alinRel /= n;
   // Saç payı fiziksel kalır; yüz gücü 1.5 olunca kafatası sınırı gevşemez.
@@ -324,7 +327,7 @@ export function yuzRolyefHaritasi(
       ustAgirlik[i] = t * t * (3 - 2 * t) * (1 - agirlik[i]) * jawWeight(x + 0.5, y + 0.5);
     }
   }
-  return { rel, agirlik, ust, ustAgirlik, duzlem, otomatikGuc: otomatik ? guc : undefined, sacPayi: pad };
+  return { rel, agirlik, ust, ustAgirlik, duzlem, eksen, otomatikGuc: otomatik ? guc : undefined, sacPayi: pad };
 }
 
 /** The maps on another grid. The size of a live depth frame changes with the crop around the subject. */

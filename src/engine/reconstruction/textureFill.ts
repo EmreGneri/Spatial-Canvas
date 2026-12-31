@@ -57,8 +57,10 @@ function half({ w, h, rgb, hole, source, smooth }: Level): Level {
 /**
  * `smooth` is a rough fill of the same size as `rgb`, the start of the search. `large` is the same picture at twice the size: the patches found on
  * the small one are copied from it. Returns the hole's colours at that size; other pixels stay as in `large`.
+ * `source`: where patches may come from, when that is less than everything outside the hole.
  */
-export function fillTexture(rgb: Float32Array, w: number, h: number, hole: Uint8Array, smooth: Float32Array, large: Float32Array): Float32Array {
+export function fillTexture(rgb: Float32Array, w: number, h: number, hole: Uint8Array, smooth: Float32Array, large: Float32Array,
+  source: Uint8Array = hole.map(v => v ? 0 : 1)): Float32Array {
   if (rgb.length !== w * h * 3 || smooth.length !== rgb.length || hole.length !== w * h || large.length !== rgb.length * 4) {
     throw new RangeError('Texture fill dimensions must match');
   }
@@ -67,7 +69,7 @@ export function fillTexture(rgb: Float32Array, w: number, h: number, hole: Uint8
     const x = i % (w * 2), at = ((i - x) / (w * 2) >> 1) * w + (x >> 1);
     if (hole[at]) result.set(smooth.subarray(at * 3, at * 3 + 3), i * 3);
   }
-  const levels: Level[] = [{ w, h, rgb: rgb.slice(), hole, smooth, source: hole.map(v => v ? 0 : 1) }];
+  const levels: Level[] = [{ w, h, rgb: rgb.slice(), hole, smooth, source }];
   while (Math.max(levels.at(-1)!.w, levels.at(-1)!.h) > 80) levels.push(half(levels.at(-1)!));
   // Same picture, same result: a reload must not change the background.
   let seed = 1;

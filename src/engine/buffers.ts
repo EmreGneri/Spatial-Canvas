@@ -127,6 +127,8 @@ export interface PositionFillOptions {
   edgeFillGuard?: Float32Array;
   /** Photo only: edge fill sized from each part's own half-width (sampler.ts). */
   localEdgeFill?: boolean;
+  /** Photo only: measured world depth of the subject (sampler.ts). */
+  zSpan?: number;
   /** Override the default point cloud height for video frame fitting. */
   worldHeight?: number;
   /**
@@ -178,6 +180,7 @@ export function fillPositionsFromDepth(
     photoEdgeCull: opts.photoEdgeCull,
     edgeFillGuard: opts.edgeFillGuard,
     localEdgeFill: opts.localEdgeFill,
+    zSpan: opts.zSpan,
     layers: opts.layers,
     layerGap: opts.layerGap,
   });

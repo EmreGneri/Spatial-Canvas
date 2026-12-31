@@ -38,6 +38,7 @@ import { createHiddenSurface, texturedHiddenSurface, type HiddenMeshInput } from
 import { hiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
 import { createDiskBackdrop, createDiskLook } from './diskLook.ts';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
+import { bodyProportions, separatedSpan } from './reconstruction/bodyProportions.ts';
 import { portraitCorrection } from './reconstruction/portraitAnatomy.ts';
 import { SplatObject, fillGaussiansFromPointCloud, uploadGaussianData } from './splats';
 import type { GaussianBufferData } from '../shaders/splatFixture';
@@ -73,7 +74,8 @@ import { SIM_PARAMS } from './simulation';
 import { GRAIN_PARAMS } from '../shaders/grainPass';
 import { applyParams, collectParams, type ParamDef, type ParamValues } from './params';
 import { activeNodes, createDefaultGraph, topologicalOrder, validateGraph, type Graph } from './graph';
-import { buildSilhouette, resampleBilinear } from './reconstruction/silhouette.ts';
+import { buildSilhouette, MASK_DILATE_RADIUS, resampleBilinear } from './reconstruction/silhouette.ts';
+import { settleContour } from './reconstruction/derinlikDetay.ts';
 import { buildShellMesh, type ShellMeshData } from './reconstruction/mesh.ts';
 import { applySeparationCrop, computeMaskCropRect, cropChannels, kabukMaskesi } from './reconstruction/crop.ts';
 import { buildMetricPhotoShell, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, subjectDepth, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
@@ -2589,9 +2591,13 @@ if (entry && entry.material !== this.pointsMaterial) {
     const fullPhotoScene = !this.videoTexture && !!this.photoData && !this.objectSeparation;
     // Ayırma kapalı: tüm kare sabit ölçekle çizilir, gerilmiş özne öne fırlardı → germesiz derinlik.
     const sahne = fullPhotoScene && this.sahneDerinligi?.length === data.length ? this.sahneDerinligi : null;
+    // The separated subject ends at the mask: pixels blurred along its outline belong to it, not behind it.
+    const yuz = this.yuzRolyefi?.agirlik.length === data.length ? yuzAgirligi(this.yuzRolyefi) : undefined;
+    const ozneDerinligi = this.photoData && !this.videoTexture && this.objectSeparation && !this.metricPhotoGeometry && mask && colorMask
+      ? settleContour(data, mask, width, height, MASK_DILATE_RADIUS, yuz) : data;
     const crop = applySeparationCrop(
       {
-        depth: sahne ?? data,
+        depth: sahne ?? ozneDerinligi,
         depthWidth: width,
         depthHeight: height,
         mask: fullPhotoScene || fullVideoScene ? undefined : mask,
@@ -2616,7 +2622,22 @@ if (entry && entry.material !== this.pointsMaterial) {
     // Keep the cached source intact for toggles and calibrated camera paths.
     const fullScene = fullVideoScene || (fullPhotoScene && !metricProjection);
     if (surface) crop.depth = surface.depth;
-    else if (fullScene) crop.depth = sceneRelief(crop.depth);
+    else if (fullScene) {
+      crop.depth = sceneRelief(crop.depth);
+      // Before the face relief, which keeps its own proportions at the depth found here.
+      if (fullPhotoScene && mask) crop.depth = bodyProportions(crop.depth, width, height, colorMask ?? mask, this.yuzRolyefi);
+    }
+    // Separated photo: the thickness the same person has in the whole scene, where the silhouette guesses too little.
+    let ozneKalinligi: number | undefined;
+    if (this.photoData && !this.videoTexture && this.objectSeparation && !metricProjection && mask && crop.mask
+      && this.yuzRolyefi?.eksen && this.sahneDerinligi?.length === data.length) {
+      const subject = colorMask ?? mask;
+      const tahmin = subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask, POINTS_WORLD_HEIGHT / 2, POINTS_DEPTH_RANGE);
+      const olculen = separatedSpan(tahmin, ozneDerinligi,
+        bodyProportions(sceneRelief(this.sahneDerinligi), width, height, subject, this.yuzRolyefi),
+        height, crop.depthHeight, subject, this.yuzRolyefi);
+      if (olculen > tahmin) ozneKalinligi = olculen;
+    }
     // YÜZ RÖLYEFİ (yalnız fotoğraf): kırpmadan SONRA, örneklemeden ÖNCE derinliğe işlenir —
     // konum, renk ve kabuk aynı derinliği görür. Ölçek motorun kendi dünya eşlemesinden:
     // 1 derinlik birimi = zSpan dünya = zSpan·kırpımYüksekliği/(2·halfH) piksel.
@@ -2642,7 +2663,7 @@ if (entry && entry.material !== this.pointsMaterial) {
         };
         if (rol.rel.length !== crop.depthWidth * crop.depthHeight) continue;
         const zSpan = fullScene ? POINTS_DEPTH_RANGE
-          : subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask ?? null, halfH, POINTS_DEPTH_RANGE);
+          : ozneKalinligi ?? subjectZSpan(crop.depth, crop.depthWidth, crop.depthHeight, crop.mask ?? null, halfH, POINTS_DEPTH_RANGE);
         crop.depth = yuzRolyefiUygula(crop.depth, crop.depthWidth, crop.depthHeight, rol, (zSpan * crop.depthHeight) / (2 * halfH));
         if (fullPhotoScene && rol.otomatikGuc !== undefined) {
           // The subject's contact with the floor is measured once, from the main face.
@@ -2666,7 +2687,8 @@ if (entry && entry.material !== this.pointsMaterial) {
       if (this.renderModes) this.pushSharedUniformsAll();
     }
     const photoProjection = metricProjection ?? (fullPhotoScene
-      ? createFullPhotoProjection(crop.depth, crop.depthWidth, crop.depthHeight, POINTS_WORLD_HEIGHT, POINTS_DEPTH_RANGE)
+      ? createFullPhotoProjection(crop.depth, crop.depthWidth, crop.depthHeight, POINTS_WORLD_HEIGHT, POINTS_DEPTH_RANGE,
+        undefined, undefined, true)
       : null);
     if (surface?.positions) {
       if (surface.positions !== surfaceTarget) surfaceTarget.set(surface.positions);
@@ -2698,6 +2720,7 @@ if (entry && entry.material !== this.pointsMaterial) {
       photoEdgeCull: !this.videoTexture,
       edgeFillGuard: yuzKorumasi,
       localEdgeFill: true,
+      zSpan: ozneKalinligi,
     });
     // TUR 11: fotoÄŸraf yÃ¼klÃ¼yse parÃ§acÄ±k renklerini de aynÄ± grid/remap ile
     // doldur (setPhoto'dan Ã¶nce setDepth gelirse texture boÅŸ kalÄ±r â€” renkler
@@ -2723,7 +2746,7 @@ if (this.photoData) {
       // aynı bbox'ı görmezse 'solid' modunda yüzey hizası kayar.
       const shellProjection = fullScene
         ? createFullPhotoProjection(crop.depth, crop.depthWidth, crop.depthHeight, POINTS_WORLD_HEIGHT,
-          POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE)
+          POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE, fullPhotoScene)
         : photoProjection;
       // Same rule as video: a cell across a depth step continues the surface behind it instead of leaving a hole.
       const shellData = shellProjection ? buildMetricPhotoShell(shellProjection, undefined,
@@ -2732,6 +2755,8 @@ if (this.photoData) {
           foregroundMask: kabukMaskesi(crop.mask, this.objectSeparation),
           edgeFillGuard: yuzKorumasi,
           localEdgeFill: true,
+          splitSteps: true,
+          zSpan: ozneKalinligi,
           layers: this.layers ?? undefined,
           layerGap: this.layerGap,
         });

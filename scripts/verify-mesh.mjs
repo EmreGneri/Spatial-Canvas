@@ -376,3 +376,41 @@ console.log('OK · mesh kenar dökümü koruması');
   assert.ok(zAt(yeni, 12) < z0 - 0.003, `gövde kenarı hâlâ yuvarlanır (${(zAt(yeni, 12) - z0).toFixed(4)})`);
 }
 console.log('OK · mesh yerel kenar dökümü');
+
+// --- fotoğrafta derinlik basamağı: gövdenin önündeki el ile gövde arasına perde gerilmez ---
+{
+  const w = 128, h = 128, body = new Float32Array(w * h), d = new Float32Array(w * h);
+  const paint = (x0, x1, y0, y1, v) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { body[y * w + x] = 1; d[y * w + x] = v; } };
+  paint(20, 107, 16, 111, 0.3); paint(50, 77, 50, 77, 0.95);
+  const o = { curvature: 0, importanceSampling: false, foregroundMask: body, localEdgeFill: true };
+  const stretched = mesh => {
+    let count = 0;
+    for (let t = 0; t < mesh.indices.length; t += 3) {
+      const v = [0, 1, 2].map(k => mesh.indices[t + k]);
+      if (v.some(k => mesh.shell[k] !== 1) || v.some(k => Math.abs(mesh.positions[k * 3]) > 0.5 || Math.abs(mesh.positions[k * 3 + 1]) > 0.5)) continue;
+      const z = v.map(k => mesh.positions[k * 3 + 2]);
+      if (Math.max(...z) - Math.min(...z) > 0.04) count++;
+    }
+    return count;
+  };
+  const before = buildShellMesh(d, w, h, o), after = buildShellMesh(d, w, h, { ...o, splitSteps: true });
+  assert.ok(stretched(before) > 100, 'without the option the step is one steep wall');
+  assert.equal(stretched(after), 0, 'no cell joins the hand to the body');
+  assert.equal(after.indices.length, before.indices.length, 'the front view keeps every cell');
+  // A steep nose is one surface: inside the face nothing is parted.
+  const face = buildShellMesh(d, w, h, { ...o, splitSteps: true, edgeFillGuard: new Float32Array(w * h).fill(1) });
+  assert.ok(stretched(face) > 100, 'the face stays whole');
+  // The back follows a thin part closely; a flat one stood behind every finger like a wall.
+  const arm = new Float32Array(w * h).fill(0), near = new Float32Array(w * h);
+  for (let y = 16; y < 112; y++) for (let x = 20; x < 108; x++) if (x < 84 || x > 97 || y < 26) { arm[y * w + x] = 1; near[y * w + x] = x > 97 ? 0.95 : 0.3; }
+  const thin = buildShellMesh(near, w, h, { ...o, foregroundMask: arm, splitSteps: true });
+  let deepest = 0;
+  for (let k = 0; k < thin.shell.length - 1; k++) if (thin.shell[k] === 1 && thin.shell[k + 1] === 0 && thin.positions[k * 3] > 0.62
+    && thin.positions[k * 3] === thin.positions[k * 3 + 3] && thin.positions[k * 3 + 1] === thin.positions[k * 3 + 4])
+    deepest = Math.max(deepest, thin.positions[k * 3 + 2] - thin.positions[k * 3 + 5]);
+  assert.ok(deepest > 0.02 && deepest < 0.2, `an arm is about as thick as it is wide (${deepest.toFixed(3)})`);
+  // Measured thickness: the surface and its unit follow the caller.
+  const deep = buildShellMesh(d, w, h, { ...o, zSpan: 1.6 }), top = mesh => mesh.positions.reduce((m, v, k) => k % 3 === 2 ? Math.max(m, v) : m, -1);
+  assert.ok(Math.abs(top(deep) - 0.45 * 1.6 * 0.7) < 0.02, `given thickness (${top(deep).toFixed(3)})`);
+}
+console.log('OK · mesh derinlik basamağı');

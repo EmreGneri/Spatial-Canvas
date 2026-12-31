@@ -116,6 +116,12 @@ güncel manifest 15 indirilebilir dosya için 487.309.018 bayt tanımlar;
 veya her ziyaretçinin aktaracağı bayt sayısı değildir; önbellek ve kullanılan
 model yolları tarayıcı aktarımını belirler. Opsiyonel bayraklar toplamı artırır.
 
+**Sayaç (Vercel):** `/api/sayac` hangi girişin kullanıldığını ve kaç çıktı alındığını sayar; depoda yalnız gün, ad ve
+sayı durur (IP, çerez, kimlik, dosya adı yok). Kurulum: Vercel projesinde Storage bölümünden "Upstash for Redis"
+bağlanır (yalnız Production), ortam değişkenlerine `SAYAC_SIFRE` eklenir, yeniden yayınlanır. Depo yoksa sayaç hiçbir şey
+yapmaz. Tablo `/api/sayac` adresindedir; tarayıcı parolayı sorar, kullanıcı adı önemsizdir. `/app?sayma=0` o
+tarayıcıyı saymaz.
+
 ## Scripts
 
 | Komut | Ne yapar |

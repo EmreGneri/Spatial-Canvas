@@ -252,9 +252,13 @@ export function davidMaskeKesisimi(ozne: Float32Array, david: Float32Array): Flo
 
 /** Fotoğraf yolu için önerilen kalite seçenekleri (App/embed). */
 const insanSecimi = insanMaskesiSecimi(typeof location !== 'undefined' ? location.search : '');
-export const FOTO_KALITE: Pick<DepthEstimateOptions, 'tileDetay' | 'kenarHizalama' | 'detailStrength' | 'model' | 'insanDerinligi' | 'insanMaskesi'> = {
-  tileDetay: true,
-  kenarHizalama: 0.5,
+export const FOTO_KALITE: Pick<DepthEstimateOptions, 'tileDetay' | 'kenarHizalama' | 'sobelRelief' | 'detailStrength' | 'model' | 'insanDerinligi' | 'insanMaskesi'> = {
+  // The model's own surface is the best one we have. Against the surface normals of a much larger model
+  // (23 licensed photos, inside the subject) each of these three moved it away: 26.5 degrees of mean error
+  // with all, 21.9 with none. They also drew a second contour line beside every edge. CHANGELOG 2026-12-31.
+  tileDetay: false,
+  kenarHizalama: 0,
+  sobelRelief: 0,
   // Parlaklık yüksek frekansı geometri değildir (saç teli, makyaj, parlama): derinliğe eklenince
   // yüz yüzeyi dağılıyor, ham model çıktısı (önizleme) daha temiz görünüyordu. Ölçüldü
   // 2026-11-11, AESPA-KARINA-5: yüz pürüzü 36,2 → 6,7 (önizleme 4,4). Canlı/video yolu aynen.
@@ -779,7 +783,8 @@ export async function estimateDepth(
     : null;
 
   const photoDisparity = opts.photoCamera ? Float32Array.from(data) : null;
-  const normalized = normalizeDepth(data, opts.percentile ?? 1);
+  // Only the photo path hands over a subject; the keyframes of a video scene keep the trimmed range.
+  const normalized = normalizeDepth(data, opts.percentile ?? 1, !!(opts.prepareSubjectMask || opts.subjectMask));
   if (opts.tileDetay && rect) {
     // Parça aşaması isteğe bağlı bir iyileştirme: hata (GPU belleği, kayıp cihaz,
     // canvas) tüm fotoğrafı düşürmesin; parçasız global derinlik zaten geçerli.
@@ -1091,7 +1096,7 @@ async function mergeSubjectDetail(
   const cw2 = (out.predicted_depth.dims.slice(-1) as [number])[0];
   const cropped = normalizeDepth(
     cropDepth2(out.predicted_depth.data as Float32Array, cw2, lb),
-    1,
+    1, true,
   );
   // 4. Kırpma çıktısını bbox ızgarasına ölçekle.
   const c = resampleBilinear(cropped, lb.w, lb.h, bw, bh);
@@ -1273,11 +1278,19 @@ export function trimmedRange(data: Float32Array, pct: number): { lo: number; hi:
   return { lo, hi };
 }
 
-export function normalizeDepth(data: Float32Array, pct: number): Float32Array {
+/**
+ * `foldNear` (photos): the nearest part of a still, a hand or a knee, is a surface, and clipping made it a flat
+ * plate. It is folded into the last tenth instead. The scale stays the trimmed one: a few pixels that the model
+ * puts far too near would otherwise flatten everything else (DA3: half the depth of a portrait).
+ */
+export function normalizeDepth(data: Float32Array, pct: number, foldNear = false): Float32Array {
   const { lo, hi } = trimmedRange(data, pct);
   const s = hi - lo || 1;
   const out = new Float32Array(data.length);
-  for (let i = 0; i < data.length; i++) out[i] = Math.min(1, Math.max(0, (data[i] - lo) / s));
+  for (let i = 0; i < data.length; i++) {
+    const v = (data[i] - lo) / s;
+    out[i] = foldNear && v > 0.5 ? photoStretchKnee(v) : Math.min(1, Math.max(0, v));
+  }
   return out;
 }
 

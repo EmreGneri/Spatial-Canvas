@@ -2,7 +2,7 @@
 // durumda ne demeli, onu kilitler. Sessiz bozulmanın panzehiri: kapalı olan
 // her kol SEBEBİYLE birlikte raporlanır.
 import assert from 'node:assert/strict';
-import { yetenekRaporu, yetenekOnbelleginiSifirla } from '../src/engine/vision/yetenek.ts';
+import { webgpuIpucu, yetenekRaporu, yetenekOnbelleginiSifirla } from '../src/engine/vision/yetenek.ts';
 
 const r = await yetenekRaporu();
 
@@ -31,5 +31,24 @@ const r3 = await yetenekRaporu();
 assert.notEqual(r, r3, 'sıfırlama sonrası yeniden ölçülür');
 assert.deepEqual(r3, r, 'yeniden ölçüm aynı sonucu verir (determinizm)');
 console.log('[3] önbellek + sıfırlama + determinizm ✓');
+
+// Yanlış tarayıcıya yanlış yol gösterilmez: Linux'ta "Chrome'a geç" tek başına yetmiyor.
+assert.match(webgpuIpucu('Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0'), /dom\.webgpu\.enabled/);
+assert.match(webgpuIpucu('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36'), /Wayland/);
+for (const ua of ['Mozilla/5.0 (Linux; Android 10; K) Chrome/159.0.0.0 Mobile', 'Mozilla/5.0 (Windows NT 10.0) Firefox/162.0', '']) {
+  assert.match(webgpuIpucu(ua), /Chrome\/Edge/);
+}
+console.log('[4] WebGPU ipucu tarayıcıya göre ✓');
+
+// WebGPU işlemcide koşuyorsa söylenir; gerçek kartta susulur.
+for (const [yazilim, beklenen] of [[true, /işlemciyi kullanıyor/], [false, null]]) {
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    userAgent: '', gpu: { requestAdapter: async () => ({ info: { isFallbackAdapter: yazilim } }) } } });
+  yetenekOnbelleginiSifirla();
+  const { sebep, webgpu } = await yetenekRaporu();
+  assert.equal(webgpu, true);
+  if (beklenen) assert.match(sebep, beklenen); else assert.equal(sebep, null);
+}
+console.log('[5] işlemcide koşan WebGPU söylenir ✓');
 
 console.log('OK yetenek raporu (E2)');

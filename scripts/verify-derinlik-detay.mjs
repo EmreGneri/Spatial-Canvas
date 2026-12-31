@@ -92,13 +92,26 @@ const { tileGrid, boxBlur, fitAffine, mergeTileDetail, kenarHizala } =
 console.log('verify-derinlik-detay OK');
 
 // Fotoğrafta parlaklık yüksek frekansı derinliğe EKLENMEZ (saç teli, makyaj, parlama geometri
-// değildir; AESPA-KARINA-5'te yüz yüzeyi pürüzünü 6,7'den 36'ya çıkarıyordu). Kenar hizalama
-// ise parlaklığı kullanmaya devam eder: parlaklık hesabı detay gücüne bağlı kalamaz.
+// değildir; AESPA-KARINA-5'te yüz yüzeyi pürüzünü 6,7'den 36'ya çıkarıyordu). Parça, kenar hizalama
+// ve Sobel da kapalıdır: 23 fotoğrafta yüzeyi referanstan uzaklaştırdılar. Seçenek olarak açılırlarsa
+// kenar hizalama parlaklığı kullanır: parlaklık hesabı detay gücüne bağlı kalamaz.
 {
   const { FOTO_KALITE } = await import('../src/depth.ts');
   const { readFileSync } = await import('node:fs');
   assert.equal(FOTO_KALITE.detailStrength, 0, 'fotoğraf yolunda parlaklık detayı kapalı');
-  assert.ok(FOTO_KALITE.kenarHizalama > 0, 'kenar hizalama açık kalır');
+  assert.deepEqual([FOTO_KALITE.tileDetay, FOTO_KALITE.kenarHizalama, FOTO_KALITE.sobelRelief], [false, 0, 0], 'modelin kendi yüzeyi kalır');
+  // En yakın %1 bir yüzeydir (el, diz): kırpılınca düz plaka oluyordu. Uzak uç eskisi gibi kırpılır.
+  const { normalizeDepth } = await import('../src/depth.ts');
+  const rampa = Float32Array.from({ length: 5000 }, (_, i) => i / 4999);
+  const duz = (d) => d.filter((v) => v === 1).length;
+  const foto = normalizeDepth(rampa, 1, true);
+  assert.ok(duz(foto) < 3 && foto.every((v, i) => !i || Math.sign(v - foto[i - 1]) !== -Math.sign(rampa[i] - rampa[i - 1])), 'yakın uçta plaka yok, sıra korunur');
+  assert.ok(duz(normalizeDepth(rampa, 1)) > 25, 'iki uçlu eski kırpma aynen');
+  assert.ok(foto.filter((v) => v === 0).length > 25, 'uzak uç kırpılır');
+  // Modelin çok öne koyduğu birkaç piksel ölçeği belirlemez: DA3'te portrenin derinliği yarıya iniyordu.
+  const aykiri = rampa.slice(); aykiri.fill(Math.max(...rampa) * 2.5, 0, 5);
+  const orta = (d) => Float32Array.from(d).sort()[Math.floor(d.length * 0.6)];
+  assert.ok(Math.abs(orta(normalizeDepth(aykiri, 1, true)) - orta(foto)) < 0.02, 'aykırı pikseller sahneyi düzleştirmez');
   const src = readFileSync(new URL('../src/depth.ts', import.meta.url), 'utf8');
   assert.match(src, /if \(detailStrength > 0 \|\| sobelRelief > 0 \|\| \(opts\.kenarHizalama \?\? 0\) > 0\) lum = luminanceOf/, 'parlaklık üç tüketiciden herhangi biri için hesaplanır');
   assert.ok(!src.includes('  if (detailStrength > 0) lum = luminanceOf'), 'parlaklık yalnız detaya bağlı değil');

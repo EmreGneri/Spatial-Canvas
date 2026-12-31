@@ -1,6 +1,6 @@
 import { cropChannels, type CropRect } from './crop.ts';
 import { buildSilhouette } from './silhouette.ts';
-import { BACKDROP_OPACITY, sampleBilinear } from './sampler.ts';
+import { BACKDROP_OPACITY, PHOTO_STEEP, sampleBilinear, sampleSurface } from './sampler.ts';
 import type { ShellMeshData } from './mesh.ts';
 import { YARICAP_BUYUME_MAKS } from '../splatGeometri.ts';
 import { yuzRolyefiUygula, type YuzRolyefi } from './yuzRolyef.ts';
@@ -79,17 +79,22 @@ export interface MetricPhotoProjection {
   project(u: number, v: number, output: Float32Array, offset: number): void;
 }
 
-/** Sample the photographed surface without the isolated subject's backing or opacity. */
+/**
+ * Sample the photographed surface without the isolated subject's backing or opacity.
+ * `photo`: keep the two sides of a depth step apart. Video depth is blurred there and has its own cleanup.
+ */
 export function createFullPhotoProjection(
   depth: Float32Array, width: number, height: number, worldHeight: number, depthRange: number,
-  aspect = width / height, cameraDistance?: number,
+  aspect = width / height, cameraDistance?: number, photo = false,
 ): MetricPhotoProjection {
+  // Without `photo` the last argument is not read.
+  const sample: typeof sampleSurface = photo ? sampleSurface : sampleBilinear;
   const worldWidth = worldHeight * aspect;
   return {
     center: [0, 0, 0],
     scale: 1,
     project(u, v, output, offset) {
-      const d = sampleBilinear(depth, width, height, u * width - .5, v * height - .5);
+      const d = sample(depth, width, height, u * width - .5, v * height - .5, height);
       const z = Math.max(-1, Math.min(1, (d - .5) * depthRange));
       // Shell materials have no point shader to apply the reference ray.
       const ray = cameraDistance ? 1 - z / cameraDistance : 1;
@@ -281,13 +286,37 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
   const indices = new Uint32Array(gridSize * gridSize * 12 + side * side * 18);
   const uses = new Uint8Array(count * 3), first = new Uint32Array(count * 6);
   let filled = 0, listed = 0;
+  /**
+   * Distance across the picture. Along the camera rays a depth step also moves sideways, more so away from the
+   * centre: compared with that, no step out there was ever steep. A photo compares with the grid itself.
+   */
+  const across = (u: number, v: number) => {
+    const ru = fill?.steepOnly ? 1 - samples[u * 4 + 2] / fill.cameraDistance : 1;
+    const rv = fill?.steepOnly ? 1 - samples[v * 4 + 2] / fill.cameraDistance : 1;
+    const dx = samples[u * 4] / ru - samples[v * 4] / rv, dy = samples[u * 4 + 1] / ru - samples[v * 4 + 1] / rv;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+  const leans = (u: number, v: number) => Math.abs(samples[v * 4 + 2] - samples[u * 4 + 2]) > across(u, v);
   /** A depth jump does not join two surfaces (same rule as the splat neighbours): no stretched curtain from the side. */
   const torn = (u: number, v: number) => {
-    const dx = samples[u * 4] - samples[v * 4], dy = samples[u * 4 + 1] - samples[v * 4 + 1];
-    const dz = samples[v * 4 + 2] - samples[u * 4 + 2], run = Math.sqrt(dx * dx + dy * dy);
+    const dz = samples[v * 4 + 2] - samples[u * 4 + 2], run = across(u, v);
+    if (fill?.steepOnly) {
+      if (Math.abs(dz) <= PHOTO_STEEP * run) return false;
+      // A mirror or a wall seen along its length is as steep, but goes on: up to two cells further each way.
+      const step = v - u;
+      let from = u, to = v, cells = 1;
+      const next = (at: number, by: number) => {
+        const j = at + by;
+        if (j < 0 || j >= count || Math.abs(j % side - at % side) > 1) return at;
+        cells++;
+        return j;
+      };
+      for (let k = 0; k < 2; k++) { from = next(from, -step); to = next(to, step); }
+      return (samples[to * 4 + 2] - samples[from * 4 + 2]) / dz < 0.7 * cells;
+    }
     if (Math.abs(dz) > 6 * run) return true;
     // Not on a separated subject: its background is already close behind it, and a nose or cheek is as steep.
-    if (!fill || fill.near || fill.steepOnly || Math.abs(dz) < 2.5 * run) return false;
+    if (!fill || fill.near || Math.abs(dz) < 2.5 * run) return false;
     // A silhouette step blurred over two or three cells is as steep as street-level ground, but it ends:
     // the ground goes on at the same slope two cells further each way.
     const step = v - u, from = u - 2 * step, to = v + 2 * step;
@@ -301,6 +330,8 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
   // Third vertex block: every sample moved to the farthest (nearest) surface around it. Depth steps are
   // two or three cells wide, so the cell's own corners would leave slats between the surfaces.
   let copied: Uint32Array | null = null;
+  /** Corners of the photo cells whose far sides lie apart (hair before an arm before a wall), with their farthest. */
+  const flat: number[] = [];
   if (fill) {
     copied = new Uint32Array(count);
     const rows = new Uint32Array(count);
@@ -325,11 +356,19 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
   const triangle = (a: number, b: number, c: number) => {
     if (samples[a * 4 + 3] < .5 || samples[b * 4 + 3] < .5 || samples[c * 4 + 3] < .5) return;
     if (torn(a, b) || torn(b, c) || torn(c, a)) {
-      if (fill) for (const v of [a, b, c]) indices[filled++] = v + 2 * count;
+      if (!fill) return;
+      const far = (v: number) => samples[copied![v] * 4 + 2];
+      const last = far(a) <= far(b) && far(a) <= far(c) ? a : far(b) <= far(c) ? b : c;
+      if (fill.steepOnly && Math.max(far(a), far(b), far(c)) - far(last) > .03) for (const v of [a, b, c]) flat.push(v, copied![last]);
+      else for (const v of [a, b, c]) indices[filled++] = v + 2 * count;
       return;
     }
     indices[filled++] = a; indices[filled++] = b; indices[filled++] = c;
-    indices[filled++] = c + count; indices[filled++] = b + count; indices[filled++] = a + count;
+    // Beyond 45 degrees a photo's surface is soon seen from behind, where the backing would stand before the scene
+    // as a dark slab: the wall of a room, the far side of an arm. Left out, the view goes through.
+    if (!fill?.steepOnly || !(leans(a, b) || leans(b, c) || leans(c, a))) {
+      indices[filled++] = c + count; indices[filled++] = b + count; indices[filled++] = a + count;
+    }
     edge(a, b); edge(b, c); edge(c, a);
     // Front normals use only the observed surface; backing and walls cannot soften its contour.
     const x = positions[a * 3], y = positions[a * 3 + 1], z = positions[a * 3 + 2];
@@ -355,5 +394,20 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
     if (uses[low * 3 + (step === 1 ? 0 : step === side ? 2 : 1)] !== 1) continue;
     for (const v of [b, a, a + count, b, a + count, b + count]) indices[filled++] = v;
   }
-  return { positions,uvs,normals,shell,indices:indices.slice(0,filled) };
+  if (!flat.length) return { positions,uvs,normals,shell,indices:indices.slice(0,filled) };
+  // Joined, those far sides would be a curtain between them. Each such cell gets corners of its own.
+  const more = flat.length / 2, longer = (a: Float32Array, size: number) => { const out = new Float32Array(a.length + more * size); out.set(a); return out; };
+  const p = longer(positions, 3), t = longer(uvs, 2), m = longer(normals, 3), s = longer(shell, 1);
+  const list = new Uint32Array(filled + more);
+  list.set(indices.subarray(0, filled));
+  for (let k = 0; k < more; k++) {
+    const v = flat[k * 2], from = flat[k * 2 + 1], j = all + k, z = samples[from * 4 + 2];
+    const ray = (1 - z / fill!.cameraDistance) / (1 - samples[v * 4 + 2] / fill!.cameraDistance);
+    p.set([samples[v * 4] * ray, samples[v * 4 + 1] * ray, z], j * 3);
+    t.set(uvs.subarray(v * 2, v * 2 + 2), j * 2);
+    m.set(normals.subarray(from * 3, from * 3 + 3), j * 3);
+    s[j] = 1;
+    list[filled + k] = j;
+  }
+  return { positions: p, uvs: t, normals: m, shell: s, indices: list };
 }

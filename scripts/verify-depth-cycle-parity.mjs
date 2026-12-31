@@ -193,10 +193,10 @@ const GOLDEN = {
   "chain mask 448x252": "3118429e278a96e9",
   "positions video 37x23": "c79757c57cffeda8",
   "positions video mask 37x23": "1c6b169586a16c28",
-  "positions photo 37x23": "27d6eb26fd91794e",
+  "positions photo 37x23": "a9db949cb54b21f3",
   "positions video 448x252": "fdc0dc6c5461ed72",
   "positions video mask 448x252": "6b9d02fe7227bde4",
-  "positions photo 448x252": "907ab5413945346b",
+  "positions photo 448x252": "dcf21709632df135",
 };
 for (const [key, value] of Object.entries(GOLDEN)) assert.equal(results[key], value, `${key} changed`);
 assert.equal(Object.keys(results).length, Object.keys(GOLDEN).length);

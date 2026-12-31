@@ -3,13 +3,88 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-31 — Fotoğraf: gövde kalınlığı yüze göre, temiz yüzey, daha az uydurma yama
+
+Ölçü: 23 lisanslı fotoğraf (19 kişi, 4 başka özne), işlemcide V2-small + BiRefNet; karşılaştırma için çok daha büyük bir model (MoGe-2,
+yalnız ölçümde kullanıldı, uygulamaya girmez). Referans da bir tahmindir. Emre'nin 14 fotoğrafı ayrıca gerçek yüz ağıyla, hem V2-small
+hem yerel yardımcının DA3 modeliyle ölçüldü: nesne ayırma kapalıyken yüzey yönü hatası V2'de 24,2° → 22,3° (14'te 13 iyi; uzaktaki
+bir ayna selfie'si 21,7° → 24,2° kötüleşti), DA3'te 23,0° → 19,7° (14'te 14 iyi). Tarayıcıdaki son görünüm henüz denenmedi.
+
+- **Gövde kalınlığı** (`bodyProportions.ts`, nesne ayırma kapalıyken): derinlik her fotoğrafta 0–1 aralığına yayıldığı için duvar
+  önündeki bir insan gerçeğinin 7 katına kadar kalın çıkıyor, zeminle birlikte yatıyordu. Yüz ağının oranları gerçektir: model
+  yüzü ne kadar abartıyorsa gövdeyi de o kadar abartıyor sayılır ve gövde o oranda inceltilir. En kötü örnekler ×7,2 → ×2,0 ve
+  ×4,1 → ×1,3 (yüz ağının yerine referansın yüzü kondu). Ayaktaki kişi ayağının bastığı derinlikte kalır. Yüz yoksa yalnız
+  akla sığmayan kalınlık kısılır. Hiçbir özne kalınlaştırılmaz.
+- **Yüzey**: parça ayrıntısı, kenar hizalama ve Sobel kabartması fotoğrafta kapatıldı (`FOTO_KALITE`). Üçü de yüzeyi referanstan
+  uzaklaştırıyor, kenarların yanına ikinci bir çizgi çiziyordu. Yüzey yönü hatası 26,4° → 21,7° (23 fotoğrafın 23'ünde azaldı).
+  Uzun kenarı 800 pikseli geçen fotoğrafta 4 model çalıştırması da eksilir. Seçenekler kodda duruyor.
+- **Düz plakalar**: en yakın %1 kırpıldığı için öndeki el ya da diz düz bir levha oluyordu; fotoğrafta yakın uç artık son onda
+  bire katlanır. İlk denemede kırpma tümden kalkmıştı: modelin çok öne koyduğu birkaç piksel ölçeği belirliyor, DA3'te bir
+  portrenin derinliği yarıya iniyordu (0,46 → 0,24; Emre fark etti). Ölçek yine %1 kırpılmış aralıktan gelir (0,45).
+- **Dış çizgi**: gövde inceltilirken maskenin yarı saydam kenar pikselleri yerinde kalıyor, saç ve kolda diş diş çizgi
+  bırakıyordu; kişinin yüzeyinde duranlar artık gövdeyle birlikte taşınır.
+- **Kafa ve boyun**: DA3 az sayıda fotoğrafta kafayı boğazdan bir yüz boyundan fazla öne koyuyor, boyun yatay bir kalas gibi
+  uzuyordu (Emre bir asansör fotoğrafında gördü: 1,14 yüz boyu, referansta 0,30). Yalnız 0,95'i aşan ve göğsün de önünde duran
+  kafa geri alınır: yarısı öznenin tamamını incelterek, yarısı kafayı taşıyarak; göğüs görünmüyorsa yalnız incelterek. 39 fotoğraf
+  × 2 modelin 4'ünde devreye giriyor, dördü de DA3; ötekilerin 73'ü bire bir aynı, biri en çok on binde iki oynar. Sitedeki V2'de hiçbiri görünür
+  değişmez. Emre asansör fotoğrafını uygulamada denedi: düzeldi. Birden çok yüz varsa çalışmaz.
+- **Basamaklar** (`metricPhotoGeometry.ts`, nesne ayırma kapalıyken): elin, kolun, saçın arkasındaki yüzeyle birleştiği yerde nokta
+  bulutunda boşlukta asılı noktalar, Solid ve Crystal'de yana uzayan şeritler vardı. Üç ayrı sebep, hepsi yalnız fotoğrafta düzeltildi:
+  - Derinlik ızgaradan ortalanarak okunuyordu; el ile gövdenin ortası, ikisinde de olmayan bir yerdir. Basamakta artık yakın
+    pikselin yüzeyi okunur (87°'den dik farkta; en dik yüz 19, gövde önündeki el yaklaşık 40 ölçüldü).
+  - "Basamakta yüzeyi ayır" kuralı yatay uzaklığı kamera ışınının kaydırdığı noktalardan ölçüyordu, resmin ortasından uzakta hiç
+    çalışmıyordu. Artık ızgaranın kendisiyle ölçer; bir ayna ya da duvar gibi aynı eğimle süren dik yüzey bütün kalır.
+  - Dik yüzeyin koyu arka kapağı yandan bakınca sahnenin önünde levha gibi duruyordu; 45°'den dik yerde çizilmez.
+  Çevrimdışı, uygulamanın kendi geometri koduyla ve 14 fotoğrafla karşılaştırıldı; iki modelle, önden görünümde piksellerin en çok %1,2'si değişti.
+  Yandan bakınca şeridin kapattığı yerde bazen arka plan ya da küçük bir boşluk görünür (kol ile gövde arası, parlak duvar).
+  Video yolu bire bir aynı; ayrılmış özne sonraki maddede. Tarayıcıda henüz denenmedi.
+- **Ayrılmış öznenin kalınlığı** (`separatedSpan`, nesne ayırma açıkken): kalınlık yalnız siluetin eninden tahmin ediliyordu; kameraya
+  kol uzatan ya da oturan kişi referansın yarısı kadar kalın çıkıyordu, oysa ayrılmamış sahnede doğruya yakındı. Yüz varsa ve sahnedeki
+  kalınlık siluet tahmininin 1,35 katını geçiyorsa artık sahneninki kullanılır (en çok 1,8 dünya birimi). Özne yalnız kalınlaşabilir. 39 fotoğraf × 2 modelin
+  20'sinde devreye giriyor (2'sinde fark %5'in altında), 58'inde kalınlık ayarı aynı. Referansa oranla örnekler: V2'de 0,68 → 1,00 · 0,47 → 0,72 ·
+  0,73 → 1,04, DA3'te 0,59 → 0,91 · 0,46 → 0,74 · 0,64 → 0,89. Yüzü görünmeyen basık kişiler (arkası dönük, uzakta) düzelmez.
+  - Kalınlaşan öznede eski kusurlar da uzuyordu, onlar da giderildi (ayrılmış her fotoğrafta): maskenin kenarında arka plana düşen
+    pikseller özneye verilir (`settleContour`), el ile gövde arasındaki basamak ortalanmaz, Solid'de basamağa perde gerilmez ve arka
+    kapak parçanın kendi eni kadar geriden gelir. Yüzün içi bu kuralların dışındadır: burnun dik yanı da kenar sayılıyor, yüzde iz
+    bırakıyordu. Boşlukta asılı nokta 78 ölçümde toplam 43,6 bin → 11,7 bin; 2 fotoğrafta (yüzsüz) biraz arttı.
+  - Kalınlaşmayan fotoğraflarda yüzün noktalarının %95'i en çok 0,25 piksel oynar. Video ve kamera için nokta ve kabuk çıktısı bire bir aynı.
+  Yandan bakınca kol ile gövde arasında artık koyu boşluk görünür (ayrılmış öznenin arkasında gösterilecek bir şey yoktur); ince saçta
+  tek tük nokta, parmak uçlarında ince çizgi kalabilir. Fotoğraf başına yaklaşık 80 ms işlemci süresi ekler (bu bilgisayarda). Emre uygulamada denedi: düzeldi.
+- **Boşluk doldurma** (`hiddenSurface.ts`): öndeki elin arkasına bulanık renk yerine gövdenin kendi dokusu gelir. Küçük bir çukurun
+  (kol ile bel arası) rengi geniş yama olarak uzatılmaz; ince bir kolun arkasındaki yama kolun öbür yanından taşmaz.
+- Kalan kusurlar: saç ucu ve çene kenarında tırtık, çerçeveli eski baskılarda boş köşeler, kameraya uzanan kolun arkasında
+  tahmini arka plan. Video ve kamera yolu değişmedi.
+
 ## 2026-12-31 — Safari'de kamera derinliği tek karede kalmaz
 
 - iPhone 16e + Safari'de kamera derinliği güncellenmiyordu. Sebep: Safari kamera karelerinin geri çağrısında `mediaTime`
   alanını hep 0 bırakıyor (WebKit `MediaPlayerPrivateMediaStreamAVFObjC`); canlı döngü bunu "aynı kare" sayıp derinliği
   yalnız bir kez hesaplıyordu. Zaman artık video öğesinin saatinden alınır (`callbackTime`); öteki tarayıcılar aynı.
-- iPhone'da henüz denenmedi. Ayrıca Safari 26'da açık bir bellek hatası var (WebKit 304810, onnxruntime 26827): modeli
+- Emre iPhone'da denedi: derinlik artık güncelleniyor, ama yavaş. Ayrıca Safari 26'da açık bir bellek hatası var (WebKit 304810, onnxruntime 26827): modeli
   bir süre çalıştırınca sayfa kendini yenileyebilir; bu düzeltme onu çözmez.
+
+## 2026-12-31 — Linux'ta WebGPU uyarısı doğru yolu gösterir
+
+- Emre Linux Mint + Firefox'ta denedi: kamera derinliği çok gecikmeli. Sebep: Firefox kararlı sürümü Linux'ta WebGPU'yu
+  kapalı getiriyor (`dom.webgpu.enabled`), uygulama da derinlik modeli yerine parlaklık yedeğine düşüyor (Firefox kaynak kodundan; o ekranda henüz doğrulanmadı).
+- Ayar açıkken de olmadı. En olası sebep: kartın Vulkan sürücüsü yokken Firefox WebGPU'yu işlemcide koşturur (bugzilla
+  2105249). Uygulama bunu artık fark edip uyarı şeridinde söyler; o bilgisayarda henüz doğrulanmadı.
+- Uyarı şeridi "Chrome/Edge'de açılır" diyordu; Linux'ta artık Firefox için about:config ayarını, Chrome için NVIDIA'nın
+  Wayland koşulunu söylüyor (`yetenek.ts`). Ayar açıldıktan sonraki hız o bilgisayarda henüz görülmedi.
+
+## 2026-12-31 — Anonim kullanım sayacı
+
+- **Ne sayar:** tanıtım sayfası ve uygulama açılışı; giriş (fotoğraf, video, kamera, 3D sahne dosyası, 3D eğitim, örnek);
+  çıktı (PNG, WebM, MP4, PLY) hangi girişten alındıysa onunla; en az bir çıktı alınan ziyaret.
+- **Ne tutmaz:** IP, çerez, kimlik, tarayıcı bilgisi, dosya ya da dosya adı. Bu yüzden "aynı kişi geri geldi mi"
+  sorusunu yanıtlamaz.
+- `api/sayac.js` (ilk sunucu işlevi, bağımlılıksız) sayıyı Upstash Redis'te bir artırır ve parolalı tabloyu gösterir;
+  `src/sayac.ts` yalnız yayındaki uygulamada açılır. Geliştirme sunucusu ve gömme (embed) sayılmaz.
+- 3D eğitimin iki indirmesi artık ortak `downloadBlob` yolundan geçer (davranış aynı).
+- Hazır sayaç hizmetleri seçilmedi: Vercel'in ücretsiz sayacı yalnız sayfa açılışını sayıyor, GoatCounter ve Umami
+  reklam engelleyen DNS'lerde kapalı.
+- Kontrol: `scripts/verify-sayac.mjs` (yeni). Depo dışındaki kopyası sahte depoyla geçti; gerçek depoyla ve
+  yayında denenmedi.
 
 ## 2026-12-31 — Kamera: kabartma ve kenar hızlı ele yetişir
 

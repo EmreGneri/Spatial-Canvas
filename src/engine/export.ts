@@ -20,9 +20,10 @@
  *
  * `URL.revokeObjectURL` HEMEN ÇAĞRILMAZ: `a.click()` indirmeyi kuyruğa alır,
  * aynı görevde revoke Firefox/Safari'de indirmeyi düşürür (Chrome tolere
- * ediyor). Gecikme `Egitim3D.plyIndir` ile aynı.
+ * ediyor). 3D eğitimin indirmeleri de buradan geçer.
  */
 import { measureOutput } from './photoMeasurement.ts';
+import { sayacCikti } from '../sayac.ts';
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -30,6 +31,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
   a.href = url;
   a.download = filename;
   a.click();
+  sayacCikti(filename);
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
