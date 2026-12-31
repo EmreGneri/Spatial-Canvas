@@ -3,6 +3,14 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-31 — Safari'de kamera derinliği tek karede kalmaz
+
+- iPhone 16e + Safari'de kamera derinliği güncellenmiyordu. Sebep: Safari kamera karelerinin geri çağrısında `mediaTime`
+  alanını hep 0 bırakıyor (WebKit `MediaPlayerPrivateMediaStreamAVFObjC`); canlı döngü bunu "aynı kare" sayıp derinliği
+  yalnız bir kez hesaplıyordu. Zaman artık video öğesinin saatinden alınır (`callbackTime`); öteki tarayıcılar aynı.
+- iPhone'da henüz denenmedi. Ayrıca Safari 26'da açık bir bellek hatası var (WebKit 304810, onnxruntime 26827): modeli
+  bir süre çalıştırınca sayfa kendini yenileyebilir; bu düzeltme onu çözmez.
+
 ## 2026-12-31 — Kamera: kabartma ve kenar hızlı ele yetişir
 
 Aşağıdaki sayılar çevrimdışıdır (Node, V2-small, gerçek videolar kamera gibi beslendi). Emre uygulamada gözle baktı:

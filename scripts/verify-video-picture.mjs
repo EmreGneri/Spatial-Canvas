@@ -42,4 +42,13 @@ const label = (m, video) => { const f = m.takePicture(video); f.close(); assert.
   assert.equal(at(7.99999, 4), 0, 'rounding at the seam is the first picture'); assert.equal(at(9.3, Infinity), 9.3, 'a camera has no loop'); assert.equal(at(9.3, NaN), 9.3);
 }
 assert.equal(open, 0, 'every picture closed');
-console.log('OK video picture: exact stamps, stamps in seconds, counted pictures, early callbacks, seek, loop');
+{ // Safari: every picture of a camera calls back with mediaTime 0. The live loop skips a picture whose time did not change.
+  const { callbackTime } = await import('../src/engine/vision/videoPicture.ts?safari');
+  const camera = { srcObject: {}, duration: Infinity, currentTime: 3.1 };
+  assert.equal(callbackTime(camera, { mediaTime: 0 }), 3.1);
+  camera.currentTime = 3.14;
+  assert.equal(callbackTime(camera, { mediaTime: 0 }), 3.14, 'the next picture has another time');
+  assert.equal(callbackTime(camera, { mediaTime: 3.12 }), 3.12, 'a camera with real times keeps them');
+  assert.equal(callbackTime({ srcObject: null, duration: 4, currentTime: 2 }, { mediaTime: 0 }), 0, 'the start of a clip stays 0');
+}
+console.log('OK video picture: exact stamps, stamps in seconds, counted pictures, early callbacks, seek, loop, Safari camera');

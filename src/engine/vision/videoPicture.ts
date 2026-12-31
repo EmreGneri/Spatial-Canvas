@@ -18,8 +18,13 @@ const NEAR_S = 0.1;
 /** A count further than this from the element's clock is from before a seek. */
 const SEEK_S = 0.25;
 
-/** Time of a frame callback inside the clip. In Firefox it goes on counting when a looping clip starts again. */
+/**
+ * Time of a frame callback inside the clip. In Firefox it goes on counting when a looping clip starts again.
+ * Safari leaves it at 0 for every picture of a camera (WebKit MediaPlayerPrivateMediaStreamAVFObjC), so the
+ * live loop took each picture for the one before and computed the depth only once: the element's clock then.
+ */
 export function callbackTime(video: HTMLVideoElement, { mediaTime }: { mediaTime: number }): number {
+  if (video.srcObject && !mediaTime) return video.currentTime;
   if (!Number.isFinite(video.duration) || !(video.duration > 0)) return mediaTime;
   const time = mediaTime % video.duration;
   return video.duration - time < 1e-3 ? 0 : time;
