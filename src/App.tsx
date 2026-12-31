@@ -2584,10 +2584,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     </div>
   );
   const efektPaneli = engine && (
-    <div style={{ display: efektAcik ? 'contents' : 'none' }}>
+    // Dar ekranda düğme yok: rafın kendi katlı çubuğu tuvalin altında hep durur.
+    <div style={{ display: (dar ? !sunum : efektAcik) ? 'contents' : 'none' }}>
     <ControlPanel
       engine={engine}
-      baslangicKapali={sunum || tamEkran}
+      baslangicKapali={sunum}
       setModeGuncel={(m) => changeModeRef.current(m)}
       grain={engine.grainUniforms}
       feedback={engine.feedbackUniforms}
@@ -2739,7 +2740,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           </summary>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
             {/* Raf denetimleri üst bardan buraya taşındı: presetler ·
-                efektler · maske · sahne ayarları. Hiçbiri kaldırılmadı. */}
+                maske · sahne ayarları. Hiçbiri kaldırılmadı. */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             {/* SAHNE ARAÇLARI dar ekranda buraya taşınır: mod şeridi
                 telefonda zaten yatay kayıyor, araya üç kumanda daha
@@ -2801,13 +2802,6 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           onClick={() => setLibraryVisibility(!kutuphaneAcik)}
         >
           presetler
-        </button>
-        <button
-          style={toggleButton(efektAcik, '#357')}
-          aria-pressed={efektAcik}
-          onClick={() => setEfektAcik((v) => !v)}
-        >
-          efektler
         </button>
         {!sunum && (
           <details open={dar} style={dar ? { display: 'contents' } : undefined}>
@@ -2990,7 +2984,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             model {liveRates.model.toFixed(1)} Hz · akış {liveRates.flow.toFixed(1)} Hz
           </span>
         </>}
-        {/* Kapı arkasında DEĞİL: nesne ayırma ve tracker'ı ziyaretçi de kullanır. Masaüstünde sağ üst köşe. */}
+        {/* Kapı arkasında DEĞİL: nesne ayırma, tracker ve efektleri ziyaretçi de kullanır. Masaüstünde sağ üst köşe. */}
         {!sunum && (
           <div className={tamEkran ? 'scene-vision-controls' : undefined} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             <button style={toggleButton(segment, '#2a3')} aria-pressed={segment} disabled={busy} onClick={toggleSegment}
@@ -3006,6 +3000,17 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             >
               tracker: {trackerOn ? 'AÇIK' : 'kapalı'}
             </button>
+            {/* Grubun ucunda: raf hemen altındaki sağ sütunda açılır. */}
+            {!dar && (
+              <button
+                style={toggleButton(efektAcik, '#357')}
+                aria-pressed={efektAcik}
+                onClick={() => setEfektAcik((v) => !v)}
+                title="seçili modun ayarları (disk görünümü, ışık, renk) ve bloom, grain gibi efektler"
+              >
+                efektler
+              </button>
+            )}
           </div>
         )}
         </div>
@@ -3236,7 +3241,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             alignSelf: 'start',
             gap: 12,
             minWidth: 0,
-            maxHeight: '100%',
+            // Sağ üstteki düğme grubuna değmesin.
+            marginTop: 8,
+            maxHeight: 'calc(100% - 8px)',
             overflowY: 'auto',
             pointerEvents: 'auto',
           }}

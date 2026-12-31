@@ -3,6 +3,33 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-31 — Efektler düğmesi göz önünde (tarayıcıda denenmedi)
+
+- `efektler` düğmesi `ileri araçlar` kapısından sağ üstteki gruba taşındı (nesne ayırma ve tracker'ın yanı); raf hemen
+  altında açılır. Masaüstünde raf artık seçili modun kartı açık gelir, Point Cloud'un `disk görünümü` kutusu ilk
+  bakışta görünür. Dar ekranda rafın katlı çubuğu tuvalin altında hep durur. Sunum modu değişmedi.
+
+## 2026-12-31 — 3D sahne: yoğun nokta bulutu, daha geniş ve eğimi izleyen yürüme
+
+Tek bir sokak klibinin (9834836) kayıtlı sahnesinde işlemciyle denendi: `noktaBulutu.ts` 16 görüntüden 1,84 milyon nokta
+çıkardı (Node'da 6,2 sn, derinlik modeli hariç), yürüme sınırı aynı yolda benzetildi. Tarayıcıda tek
+bilgisayarda gözle bakıldı; süre ve hız ölçülmedi. Çalıştırılan denetim `tsc --noEmit` ve derleme.
+
+- `diskler` çekim yolu bilinen sahnede `nokta bulutu` oldu (`noktaBulutu.ts`): sahne kendi çekim yolundan 16 kez çizilir,
+  her resmin derinliğini mevcut Depth Anything V2 small okur, ölçeği sahnenin keskin yerleri verir, komşu karelerin
+  doğruladığı her piksel küçük, opak bir disk olur. İlk açılışta hazırlanır (yüzde yazar), sonra anında açılır.
+  Gökyüzünün rengi sahneden alınır ve hiç yaklaşmayan bir fon olur (`gokyuzuKur`; çekilmeyen yönlere yumuşakça uzatılır),
+  `arka plan saydamlaşması` uzak noktaları bu fona karıştırır. Hiç çekilmemiş zemin boş (koyu) kalır.
+  Deform, saydamlaşma, disk boyu ve paylaşım klibi buluta da uygulanır; `.ply` değişmez.
+  Temizleme aracı açılınca normal görünüme dönülür, silmeden sonra bulut yeniden hazırlanır.
+- Çekim bilgisi taşımayan yabancı `.ply`/`.splat` dosyasında eski `diskler` görünümü aynen durur.
+- **Davranış değişikliği:** ileri yürünen çekimde yan pay yol uzunluğunun %6'sından %12'sine çıktı (`YOL_PAY`), nokta
+  bulutunda %30 (`YOL_PAY_NOKTA`); yolun sonundan %20 ileri gidilebilir (`YOL_ILERI`). Aşağı pay ayrı ve %4.
+- **Düzeltme:** `göz hizası` sabit yükseklikte yürütüyordu; eğimli sokakta geri giderken yere batıyor, ileri giderken
+  havaya kalkıyordu. Artık yürünen çizginin üstündeki yükseklik korunur.
+- `estimateDepth`: `ham` seçeneği modelin işlenmemiş çıktısını verir; diğer çağrılar etkilenmez.
+- Kontrol: `scripts/verify-nokta-bulutu.mjs`, `verify-cekim-yolu.mjs` ekleri (yazıldı, çalıştırılmadı).
+
 ## 2026-12-30 — 3D sahne: dosyadan açma, keskin çizim, yürüme; disklere derinlik ve hareketli ışık (test edilmedi)
 
 Kod okunarak yazıldı; yalnız `tsc --noEmit` ve `node --check` çalıştırıldı. Shader derlemesi, ekran görüntüsü ve hız

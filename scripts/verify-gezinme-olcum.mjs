@@ -50,7 +50,7 @@ assert.deepEqual(ortaSag010.kamera.R, tabanOrta.R, 'orta_sag_0.10 keeps the base
 const yolSinir = flySiniri(centers, pivotUzak, 'yol');
 const birimYol = olcumBirimi(centers, pivotUzak, 'yol');
 const sagSinir = bugunkuSinir(tabanOrta, 'sag', yolSinir, up, birimYol);
-inRange(sagSinir, 0.055, 0.065, "bugunkuSinir(yol, 'sag')");
+inRange(sagSinir, 0.115, 0.125, "bugunkuSinir(yol, 'sag')");
 
 // ── olcumBirimi on an orbit: median camera-pivot distance ───────────────────
 const pivot0 = [0, 0, 0];

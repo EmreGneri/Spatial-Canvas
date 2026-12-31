@@ -5,7 +5,7 @@ import {
 import { SAHNE_DOSYASI } from '../engine/reconstruction/sahneDosyasi';
 import {
   bindWheelZoom, boundedZoomFactor, bosAlanSiniri, cekimTuru, flyAxes, flyHizi, flySiniri, flyStepBirlesik,
-  kureSiniri, lookAround, type BosAlanSiniri, type CekimTuru,
+  kureSiniri, lookAround, YOL_PAY, YOL_PAY_NOKTA, type BosAlanSiniri, type CekimTuru,
 } from './egitimControls';
 import { cizimBoyutu, hareketOrani } from './cizimOlcusu';
 import { aciklikAt, durum, vokselIndeksi } from '../engine/reconstruction/bosAlan';
@@ -96,8 +96,12 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
   // Off by default in normal viewing; the offline clip renderer turns it on
   // for the clip by calling `Egitim.fade` directly, then restores this value.
   const [fadeOn, setFadeOn] = useState(false);
-  /** Hard round discs instead of soft Gaussians. */
+  /** Opaque discs instead of soft Gaussians: a dense point cloud, or one disc per Gaussian in a foreign file. */
   const [diskAcik, setDiskAcik] = useState(false);
+  const diskRef = useRef(false);
+  diskRef.current = diskAcik;
+  /** 0..1 while the point cloud is being made. */
+  const [bulutOrani, setBulutOrani] = useState<number | null>(null);
   const [diskBoyu, setDiskBoyu] = useState(1);
   /** Z1 — paylaşım klibi render ilerlemesi (0..1); null = render yok. */
   const [klipIlerleme, setKlipIlerleme] = useState<number | null>(null);
@@ -356,7 +360,8 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
       : yorunge(e.kamera, e.pivot, e.yukari, yaw, pitch, yakin));
   };
   const ucusSiniri = (e: Egitim) => e.serbestAlan
-    ? kureSiniri(e.pivot, e.serbestAlan) : flySiniri(e.kameralar, e.pivot, cekimTuruRef.current);
+    ? kureSiniri(e.pivot, e.serbestAlan)
+    : flySiniri(e.kameralar, e.pivot, cekimTuruRef.current, diskRef.current ? YOL_PAY_NOKTA : YOL_PAY);
   const aktifBosSiniri = (e: Egitim) => {
     // Keep the grid authoritative even if the current camera is already in
     // unknown space: serbestAdim then fails closed instead of using the wider
@@ -581,9 +586,11 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
   );
   const applyFade = (enabled: boolean) => etkiUygula((e) => e.fade(enabled), () => setFadeOn(enabled));
   const applyDisk = (enabled: boolean, size: number) => etkiUygula(
-    (e) => e.disk(enabled ? size : 0),
+    (e) => e.disk(enabled ? size : 0, setBulutOrani).finally(() => setBulutOrani(null)),
     () => { setDiskAcik(enabled); setDiskBoyu(size); },
   );
+  /** The scene knows how it was filmed, so `disk` makes a real point cloud. */
+  const bulutVar = !egitimRef.current?.acilan?.yukariDegistir;
 
   const yuzde = metrik && gpu ? Math.min(100, (metrik.iter / gpu.iter) * 100) : 0;
   const gpuHint = gpu ? egitimGpuHint(gpu.ad, gpu.entegre, navigator.userAgent) : null;
@@ -713,7 +720,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
           {ucus ? 'yörüngeye dön' : 'serbest gezin (WASD)'}
         </button>
         {ucus && (
-          <label style={kutuEtiketi} title="Açıkken W/S yere paralel gider; aşağı bakarken yere batmazsın. Q/E yine alçaltır, yükseltir">
+          <label style={kutuEtiketi} title="Açıkken yürürken yerden yüksekliğin korunur; aşağı bakarken ya da eğimli yolda yere batmazsın. Q/E yine alçaltır, yükseltir">
             <input
               type="checkbox" style={onayKutusu} checked={gozHizasi}
               onChange={(event) => { setGozHizasi(event.target.checked); canvasRef.current?.focus(); }}
@@ -764,7 +771,7 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
               disabled={bendBusy || plyBusy || deformChoice === 'yok'}
               onChange={(event) => void applyBend(Number(event.target.value), deformChoice)}
             />
-            <span style={{ minWidth: 72 }}>{bendSlow ? 'uygulanıyor…' : deformGostergesi(deformChoice, bendStrength)}</span>
+            <span style={{ minWidth: 72 }}>{bendSlow && bulutOrani === null ? 'uygulanıyor…' : deformGostergesi(deformChoice, bendStrength)}</span>
           </label>
         )}
         {bitti && (
@@ -780,16 +787,21 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
               disabled={bendBusy || plyBusy}
               onChange={(event) => void applyFade(event.target.checked)}
             />
-            {bendSlow ? 'uygulanıyor…' : 'arka plan saydamlaşması'}
+            {bendSlow && bulutOrani === null ? 'uygulanıyor…' : 'arka plan saydamlaşması'}
           </label>
         )}
         {bitti && (
-          <label style={kutuEtiketi} title="Sahneyi yumuşak Gaussian yerine dolu, yuvarlak disklerle çizer; .ply dosyasını değiştirmez">
+          <label
+            style={kutuEtiketi}
+            title={bulutVar
+              ? 'Sahneyi yoğun, dolu noktalarla çizer ve yürüme alanını genişletir; ilk açılışta hazırlanması sürer. Çekilmeyen yerler boş kalır, .ply dosyası değişmez'
+              : 'Sahneyi yumuşak Gaussian yerine dolu, yuvarlak disklerle çizer; .ply dosyasını değiştirmez'}
+          >
             <input
-              type="checkbox" style={onayKutusu} checked={diskAcik} disabled={bendBusy || plyBusy}
+              type="checkbox" style={onayKutusu} checked={diskAcik} disabled={bendBusy || plyBusy || temizleAcik}
               onChange={(event) => void applyDisk(event.target.checked, diskBoyu)}
             />
-            diskler
+            {bulutOrani !== null ? `nokta bulutu hazırlanıyor %${Math.round(bulutOrani * 100)}` : bulutVar ? 'nokta bulutu' : 'diskler'}
           </label>
         )}
         {bitti && diskAcik && (
@@ -834,9 +846,11 @@ export function Egitim3D({ dosya, onKapat, say, onIlerleme, ek }: {
             aria-pressed={temizleAcik}
             disabled={bendBusy || plyBusy || klipIlerleme !== null}
             title="floater ve arka plan artığını elle seç, sil (geri alınabilir); sonra .ply al"
-            onClick={() => {
+            onClick={async () => {
               const e = egitimRef.current;
               if (!e) return;
+              // Cleaning picks Gaussians, which the point cloud does not show; it is made again afterwards.
+              if (!temizleAcik && diskAcik) await applyDisk(false, diskBoyu);
               if (!temizleAcik && !temizleKaynakRef.current) temizleKaynakRef.current = egitimKaynagi(e);
               setTemizleAcik((v) => !v);
             }}

@@ -294,6 +294,8 @@ export type DepthResult = {
 };
 
 export type DepthEstimateOptions = {
+  /** Return the model's own disparity (0 = infinitely far), cropped to the picture; every other step is skipped. */
+  ham?: boolean;
   /** Publish an isolated coarse result before loading photo-only refinement models. */
   onPreview?: (depth: DepthResult) => void | Promise<void>;
   /** Delays segmentation until the first depth result is visible; inference is reused. */
@@ -747,6 +749,7 @@ export async function estimateDepth(
     outWidth = rect.w;
     outHeight = rect.h;
   }
+  if (opts.ham) return { data, width: outWidth, height: outHeight, sourceModel: photoModel };
 
   if (opts.onPreview) {
     await opts.onPreview({ data: normalizeDepth(data, opts.percentile ?? 1),

@@ -12,6 +12,8 @@
  *  3. İpucu tek kopya ve ekrana göre değişiyor. İki yerde birden
  *     çiziliyordu, üstelik dokunmatikte Shift ve hover'dan söz ediyordu.
  *  4. İleri araçlar tek kopya. Hem şeritte hem sayfada çiziliyordu.
+ *  5. Efektler bir kapının arkasında değil: geniş ekranda sağ üstteki düğme,
+ *     dar ekranda rafın kendi katlı çubuğu.
  */
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
@@ -48,5 +50,12 @@ const canli = mod.match(/<LivePhotoControls engine=\{engine\} \/>/g) ?? [];
 assert.equal(canli.length, 1, `canlı fotoğraf kumandası ${canli.length} kez çiziliyor`);
 assert.match(mod, /\{!araclarAyri && <SahneAraclari/,
   'sahne araçları araclarAyri ile ayrılmıyor — dar ekranda hem şeritte hem kapıda çıkar');
+
+// 5 — efektler göz önünde
+assert.equal((app.match(/setEfektAcik\(\(v\) => !v\)/g) ?? []).length, 1, 'efektler düğmesi tek kopya olmalı');
+assert.ok(app.indexOf('setEfektAcik((v) => !v)') > app.indexOf("'scene-vision-controls'"),
+  'efektler düğmesi yine ileri araçlar kapısının arkasında');
+assert.match(app, /display: \(dar \? !sunum : efektAcik\) \? 'contents' : 'none'/,
+  'dar ekranda efekt rafı gizli — orada onu açan düğme yok');
 
 console.log('verify-dar-duzen: OK · çıktı katlı, tuvalin tabanı var, ipucu ve araçlar tek kopya');

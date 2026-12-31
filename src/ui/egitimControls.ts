@@ -59,6 +59,8 @@ export interface FlySiniri {
   ucgenler: [Vec3, Vec3, Vec3][]; pay: number; olcek: number;
   /** The margin tapers toward it; null (forward path) = no taper. */
   pivot: Vec3 | null;
+  /** Walk: the margin downwards from the walked line; `pay` is then sideways and upwards. */
+  dikey?: number;
 }
 
 /** Margin as a fraction of the median camera-to-pivot distance (lighthouse
@@ -66,8 +68,15 @@ export interface FlySiniri {
 export const FLY_PAY = 0.35;
 /** Forward path: margin around the walked line as a fraction of its length.
  *  A walk only sees along its line; forest walk 3679072 is smeared 15% of the
- *  path length to the side (T1 `stepL/R`), this stays well inside that. */
-export const YOL_PAY = 0.06;
+ *  path length to the side (T1 `stepL/R`). On the street walk 9834836 (CPU
+ *  render of the trained scene, 2026-12-31) 12% still reads, 20% is smeared on one side. */
+export const YOL_PAY = 0.12;
+/** The same margin in the point cloud: what was not filmed is an empty hole there, not a smear. */
+export const YOL_PAY_NOKTA = 0.3;
+/** The walk goes on this far past the last camera, which filmed the way ahead (9834836: 30% reads, 60% does not). */
+export const YOL_ILERI = 0.2;
+/** Down from the walked line. The eye is close to the ground (9834836: 5.5% of the path length). */
+const YOL_DIKEY = 0.04;
 /** A path must reach this fraction of the median camera-to-pivot distance.
  *  Measured walks: forest 3679072 reaches 2.22 (path length / distance 2.24),
  *  Pixabay 29721 has path length / distance 1.06;
@@ -79,13 +88,19 @@ export function kureSiniri(pivot: Vec3, yaricap: number): FlySiniri {
   return { ucgenler: [[pivot, pivot, pivot]], pay: yaricap, olcek: yaricap / 4, pivot: null };
 }
 
-export function flySiniri(kameralar: Vec3[], pivot: Vec3, tur: CekimTuru = 'yorunge'): FlySiniri {
+export function flySiniri(kameralar: Vec3[], pivot: Vec3, tur: CekimTuru = 'yorunge', yolPayi = YOL_PAY): FlySiniri {
   if (tur === 'yol' && kameralar.length >= 2) {
     // The pivot of a walk is a far background point; the fan to it would
     // cover the whole unseen forest. Bound = the walked line itself.
     const ucgenler = kameralar.slice(1).map((c, i): [Vec3, Vec3, Vec3] => [kameralar[i], c, c]);
     const L = ucgenler.reduce((s, [a, b]) => s + Math.hypot(...fark(b, a)), 0) || 1;
-    return { ucgenler, pay: YOL_PAY * L, olcek: L / 4, pivot: null };
+    // Onwards in the direction of the last tenth, so it keeps the slope of the street.
+    const son = kameralar[kameralar.length - 1];
+    const yon = fark(son, kameralar[kameralar.length - 1 - Math.max(1, Math.round(kameralar.length / 10))]);
+    const k = YOL_ILERI * L / (Math.hypot(...yon) || 1);
+    const uc: Vec3 = [son[0] + k * yon[0], son[1] + k * yon[1], son[2] + k * yon[2]];
+    ucgenler.push([son, uc, uc]);
+    return { ucgenler, pay: yolPayi * L, dikey: YOL_DIKEY * L, olcek: L / 4, pivot: null };
   }
   const d = kameralar.map((c) => Math.hypot(c[0] - pivot[0], c[1] - pivot[1], c[2] - pivot[2])).sort((a, b) => a - b);
   const olcek = d.length ? d[(d.length - 1) >> 1] : 1;
@@ -252,7 +267,8 @@ export function bosAlanSiniri(
  * that are `'bos'` with clearance ≥ `bos.yaricap`, sliding along the nearest
  * such surface otherwise (`sinir` is then unused, but still required so
  * callers do not need to special-case the switch). `gozHizasi` keeps the height: forward and right follow the
- * ground, so looking down while walking does not sink the camera.
+ * ground, so looking down while walking does not sink the camera. On a recorded walk that is the height over the
+ * walked line, because streets slope.
  */
 export function flyStep(
   k: GsKamera, axes: FlyAxes, distance: number, sinir: FlySiniri, up: Vec3, bos?: BosAlanSiniri, gozHizasi = false,
@@ -275,6 +291,8 @@ export function flyStep(
   let C2: Vec3;
   if (bos) {
     C2 = serbestAdim(bos.alan, bos.aciklik, C, next, bos.yaricap, bos.erisilebilir);
+  } else if (sinir.dikey !== undefined) {
+    C2 = yolAdimi(C, next, sinir, sinir.dikey, up, gozHizasi && axes.vertical === 0);
   } else {
     // Distances in units of the local margin: > 1 is outside the bound.
     const [P, d, pay] = hacmeEnYakin(next, sinir);
@@ -284,6 +302,31 @@ export function flyStep(
   }
   const t = [0, 1, 2].map((r) => -(k.R[r * 3] * C2[0] + k.R[r * 3 + 1] * C2[1] + k.R[r * 3 + 2] * C2[2]));
   return { ...k, t };
+}
+
+/** One step along a recorded walk: sideways and up within `pay`, down within `dikey` of the line, each on its own, so
+ *  leaning on one limit never moves the camera along the other. The nearest place on the line is looked up on the map
+ *  (heights ignored): it then stays put while only the height is corrected. `hizala` keeps the height over the line. */
+function yolAdimi(C: Vec3, next: Vec3, sinir: FlySiniri, dikey: number, up: Vec3, hizala: boolean): Vec3 {
+  const l = Math.hypot(...up);
+  const u: Vec3 = [up[0] / l, up[1] / l, up[2] / l];
+  const yatay = (v: Vec3): Vec3 => { const h = ic(v, u); return [v[0] - h * u[0], v[1] - h * u[1], v[2] - h * u[2]]; };
+  const ayir = (p: Vec3) => {
+    let en = { P: p, h: 0, yan: [0, 0, 0] as Vec3, d: Infinity };
+    for (const [a, b] of sinir.ucgenler) {
+      const ab = fark(b, a), duz = yatay(ab), L = ic(duz, duz);
+      const t = L > 0 ? Math.max(0, Math.min(1, ic(fark(p, a), duz) / L)) : 0;
+      const P: Vec3 = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
+      const v = fark(p, P), yan = yatay(v), d = Math.hypot(...yan);
+      if (d < en.d) en = { P, h: ic(v, u), yan, d };
+    }
+    return en;
+  };
+  // A camera already outside (orbit, narrower bound switched on) may only move closer.
+  const a = ayir(C), b = ayir(next);
+  const k = b.d > 0 ? Math.min(1, Math.max(sinir.pay, a.d) / b.d) : 1;
+  const h = Math.max(Math.min(-dikey, a.h), Math.min(Math.max(sinir.pay, a.h), hizala ? a.h : b.h));
+  return [0, 1, 2].map((i) => b.P[i] + k * b.yan[i] + h * u[i]) as Vec3;
 }
 
 /** When the free-space grid is active it is the movement authority. Falling

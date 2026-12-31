@@ -30,7 +30,8 @@ let L = 0;
 for (let i = 1; i < cams.length; i++) L += mesafe(cams[i], cams[i - 1]);
 
 // `flySiniri(..., 'yol')`: bugünkü (kamera-hacmi) sınır — karşılaştırma referansı.
-const yolSiniriBugun = flySiniri(cams, [0, 0, 1e6], 'yol');
+// 0.06: the margin this comparison was made with; YOL_PAY has been wider since 2026-12-31.
+const yolSiniriBugun = flySiniri(cams, [0, 0, 1e6], 'yol', 0.06);
 
 // ── 1. bosAlanSiniri: açıklık ızgarasını bir kez hesaplar, yarıçapı ölçer ─
 t0 = performance.now();

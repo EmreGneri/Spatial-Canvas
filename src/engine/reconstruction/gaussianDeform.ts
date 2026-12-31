@@ -558,6 +558,18 @@ export function diskGaussians(source: Float32Array, count: number, size: number)
   return output;
 }
 
+/** The same maps for bare points (x, y, z, size); `center` is the scene point the deform turns around. */
+export function deformPoints(source: Float32Array, center: ArrayLike<number>, spec: DeformSpec): Float32Array {
+  if (isIdentityDeform(spec)) return source;
+  const output = source.slice(), map = deformMap(spec), p: Vec3 = [0, 0, 0];
+  for (let i = 0; i < source.length; i += 4) {
+    for (let a = 0; a < 3; a++) p[a] = source[i + a] - center[a];
+    const { point } = map(p);
+    for (let a = 0; a < 3; a++) output[i + a] = point[a] + center[a];
+  }
+  return output;
+}
+
 /** Return a view-only transformed snapshot of stride-16 trainer parameters.
  * A plain number is the cylindrical bend's curvature (with `halfLength`,
  * `frame`); a `DeformSpec` selects any deform. */

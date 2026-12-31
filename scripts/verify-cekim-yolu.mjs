@@ -1,6 +1,6 @@
 // Capture shape (orbit / forward path / mixed) and the along-the-path camera — no GPU.
 import assert from 'node:assert/strict';
-import { cekimTuru, yolKamerasi, flySiniri, flyStep, YOL_PAY } from '../src/ui/egitimControls.ts';
+import { cekimTuru, yolKamerasi, flySiniri, flyStep, YOL_ILERI, YOL_PAY, YOL_PAY_NOKTA } from '../src/ui/egitimControls.ts';
 import { yolKlipKamerasi } from '../src/ui/klipRender.ts';
 import { kameraMerkezi } from '../src/engine/reconstruction/egitim3dgs.ts';
 
@@ -113,7 +113,19 @@ const pos = (k) => kameraMerkezi(k);
 near(pos(flyStep(k0, { forward: 0, right: 1, vertical: 0 }, 5, yol, up))[0], YOL_PAY * 10, 'sideways: stops at the margin');
 // Old fan bound (cameras + pivot 5 ahead) would have let this sideways step through more.
 near(pos(flyStep(k0, { forward: 1, right: 0, vertical: 0 }, 2, yol, up))[2], 7, 'forward along the path is free (no pivot taper)');
-near(pos(flyStep(poz([0, 0, 9.5], [0, 0, 1]), { forward: 1, right: 0, vertical: 0 }, 5, yol, up))[2], 10 + YOL_PAY * 10, 'end of the path: margin');
+near(pos(flyStep(poz([0, 0, 9.5], [0, 0, 1]), { forward: 1, right: 0, vertical: 0 }, 5, yol, up))[2], 10 + (YOL_ILERI + YOL_PAY) * 10, 'past the end of the path: on for YOL_ILERI, then the margin');
+near(pos(flyStep(k0, { forward: 0, right: 1, vertical: 0 }, 5, flySiniri(cams, [0, 0, 5], 'yol', YOL_PAY_NOKTA), up))[0], YOL_PAY_NOKTA * 10, 'point cloud: wider');
+// A street that drops 20%: at eye level the height over the walked line stays, forwards, sideways and backwards.
+const egim = flySiniri(Array.from({ length: 41 }, (_, i) => [0, i * 0.05, i * 0.25]), [0, 0, 5], 'yol');
+for (const axes of [{ forward: 1, right: 0, vertical: 0 }, { forward: -1, right: 0, vertical: 0 }, { forward: 1, right: 1, vertical: 0 }]) {
+  let k = poz([0, 1, 5], [0, 0, 1]);
+  for (let i = 0; i < 40; i++) k = flyStep(k, axes, 0.05, egim, up, undefined, true);
+  near(pos(k)[1], pos(k)[2] * 0.2, 'follows the slope', 0.02);
+}
+// Leaning on the floor of the bound does not wear it down (y points down here).
+let zemin = poz([0, 1, 5], [0, 0, 1]);
+for (let i = 0; i < 500; i++) zemin = flyStep(zemin, { forward: 0, right: 0, vertical: -1 }, 0.05, egim, up);
+near(pos(zemin)[1], 1 + egim.dikey, 'stops above the ground', 1e-6);
 // Orbit captures keep the old fan bound bit for bit.
 assert.deepEqual(flySiniri(cams, [0, 0, 5]), flySiniri(cams, [0, 0, 5], 'yorunge'));
 

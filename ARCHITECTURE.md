@@ -1151,7 +1151,8 @@ ayrıca bir sözleşme değişikliği gerekmez.
   kamera, medyan kamera–pivot uzaklığının `YOL_MIN` (0,2) katını aşmıyorsa
   durağan çekim sallantısı kabul edilir ve yörünge korunur. Yalnız `yol`da:
   açılış görünümü ortanca eğitim kamerasıdır, serbest gezinme varsayılan
-  açıktır, sınır yürünen çizgi + `YOL_PAY` × yol uzunluğudur ve paylaşım
+  açıktır, sınır yürünen çizgi (+ sonunda `YOL_ILERI`) çevresinde yana ve yukarı `YOL_PAY` (nokta bulutunda `YOL_PAY_NOKTA`),
+  aşağı `YOL_DIKEY` × yol uzunluğudur, `göz hizası` çizginin üstündeki yüksekliği korur ve paylaşım
   klibi (ve `turu oynat`, `klipKameraYolu`) kamerası kaydedilen yolda yarı sürede sona ulaşır ve geri gelir;
   dönüşlerde yavaşlar, bakış yönünü korur, döngüde sıçramaz (`yolKamerasi`,
   `klipRender.yolKlipKamerasi`). Yörünge ve karma çekimlerde davranış aynıdır.
@@ -1160,6 +1161,11 @@ ayrıca bir sözleşme değişikliği gerekmez.
   (`sahneGorunumu` ortak parçadır). `Egitim.acilan` yalnız burada doludur; `devamEt` hata atar, ölçümler boş döner.
   Kendi `.ply` çıktımızın başlık yorumu çekimi taşır; yabancı dosyada kameralar tahmindir, yürüme sınırı
   `Egitim.serbestAlan` yarıçaplı küredir ve `yukarı yönünü değiştir` düğmesi çıkar.
+- **3D sahnenin nokta bulutu (2026-12-31):** `Egitim.disk(boy)` çekim yolu bilinen sahnede `noktaBulutu.ts`'yi kurar:
+  `renderViewPixels` ile yol üzerinden 16 resim, `estimateDepth({ ham })` ile derinlik, `splatDerinligi` ile ölçek,
+  `bulutKur` ile noktalar, `gokyuzuKur` ile yöne bağlı gökyüzü fonu (çekimde gökyüzü yoksa `null`, fon koyu).
+  Çizici eğiticinin GPU cihazında ayrı bir render hattıdır ve yalnız bulut açıkken
+  `trainer.renderView`'ın yerine geçer; Gaussian verisi değişmez. Silme ve `devamEt` bulutu düşürür.
 - **Çizim boyutu (2026-12-30):** etkileşimli tuvalin boyutunu yalnız `Egitim.boyutla` değiştirir. Lens her zaman ilk
   kameradan türetilir (`kadrajaSigdir`); `kameraAyarla` verilen kameranın yalnız konum ve yönünü alır. Eğitim sürerken
   boyut değişmez.

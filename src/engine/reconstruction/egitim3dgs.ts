@@ -19,9 +19,11 @@ import { siraliCiftler } from './ciftGrafigi.ts';
 import { gezinmeDerinligiHazirla, type GezinmeDerinlikKaynagi, type GezinmeGuveni } from './gezinmeDerinligi.ts';
 import { durum, type BosAlan } from './bosAlan.ts';
 import { yuzenBolgesi, yuzenleriBul, type YuzenSonucu } from './yuzenTemizleme.ts';
+import { bulutKur, GORUNUM_BOYU, GORUNUM_SAYISI, noktaCizici, type BulutGorunumu } from './noktaBulutu.ts';
+import { resampleBilinear } from './silhouette.ts';
 import { cekimiEkle, sahneOku, sahneOlcusu, tahminiYol, YUKARI_EKSENLERI } from './sahneDosyasi.ts';
 import {
-  bendFrame, deformGaussianBuffer, diskGaussians, fadeGaussianOpacity, isIdentityDeform, noiseAmplitudeLimit,
+  bendFrame, deformGaussianBuffer, deformPoints, diskGaussians, fadeGaussianOpacity, isIdentityDeform, noiseAmplitudeLimit,
   type BendDirection, type DeformSpec, type Mat3,
 } from './gaussianDeform.ts';
 
@@ -588,9 +590,10 @@ export interface Egitim {
    * active (one write, never compounding); an offline clip renderer can
    * call this directly to default it on without touching UI state. */
   fade(enabled: boolean): Promise<void>;
-  /** Draw the scene as hard round discs of this relative size (`diskGaussians`); 0 = soft Gaussians.
-   * Composes with deform and fade; the exported .ply is never affected. */
-  disk(size: number): Promise<void>;
+  /** Draw the scene as opaque discs of this relative size; 0 = soft Gaussians. With a known capture path they are a
+   * dense point cloud (`noktaBulutu.ts`), built on the first call while `ilerleme` reports 0..1; a foreign file has one
+   * disc per Gaussian (`diskGaussians`). Composes with deform and fade; the exported .ply is never affected. */
+  disk(size: number, ilerleme?: (oran: number) => void): Promise<void>;
   /** Read trained BASE parameters independently of active deform/fade. */
   gaussianlar(): Promise<GaussianState>;
   /** Kill BASE splats and reapply effects in one GPU write, after training.
@@ -708,6 +711,9 @@ export function bulanikOrani(ex: { analysis?: { blur?: boolean }[]; shot?: { sta
   return { taranan: dilim.length, bulanik, oran: dilim.length ? bulanik / dilim.length : NaN };
 }
 
+/** Disc radius of the point cloud at size 1, in widths of the pixel a point came from: neighbours overlap, few gaps. */
+const NOKTA_BOYU = 1.8;
+
 interface SahneKameralari {
   /** First view; its lens is the one every drawing size is derived from. */
   kamera: GsKamera;
@@ -734,11 +740,72 @@ function sahneGorunumu(
   let diskSize = 0;
   const mercek = kameralar.kamera;
   let olcu = { w: mercek.w, h: mercek.h };
-  const uygula = () => bend.apply(
-    deformSpec(currentDeform, g.kameralar, g.pivot, g.yukari), Infinity, undefined,
-    fadeOn ? bendRegion(g.kameralar, g.pivot, 0).halfLength : Infinity, diskSize,
-  );
-  const diskYaz = (size: number) => { s.trainer?.setDiscView(size > 0); diskSize = size; };
+  /** The scene as a point cloud, once built; it goes stale when Gaussians are deleted or training continues. */
+  let bulut: { xyzr: Float32Array; cizici: ReturnType<typeof noktaCizici>; sekil: string } | null = null;
+  let klipYuzeyi: { tuval: OffscreenCanvas; ctx: GPUCanvasContext } | null = null;
+  const yenile = () => { if (s.view.camera) s.view.setCamera(s.view.camera); };
+  const uygula = async () => {
+    const spec = deformSpec(currentDeform, g.kameralar, g.pivot, g.yukari);
+    const solma = fadeOn ? bendRegion(g.kameralar, g.pivot, 0).halfLength : Infinity;
+    if (!(bulut && diskSize > 0)) {
+      await bend.apply(spec, Infinity, undefined, solma, diskSize);
+      yenile(); // leaving the cloud for the untouched scene writes nothing, but the picture is another one
+      return;
+    }
+    if (kapali()) throw new Error('Training session is closed');
+    const sekil = JSON.stringify(spec);
+    if (sekil !== bulut.sekil) { bulut.cizici.tasi(deformPoints(bulut.xyzr, g.pivot, spec)); bulut.sekil = sekil; }
+    Object.assign(bulut.cizici.ayar, { boy: NOKTA_BOYU * diskSize, merkez: g.pivot, solma });
+    yenile();
+  };
+  const diskYaz = (size: number) => {
+    diskSize = size;
+    if (!s.trainer) return;
+    s.trainer.setDiscView(size > 0 && !bulut);
+    // The cloud takes the place of the splat picture on the same canvas; without the override the trainer draws again.
+    const cizici = size > 0 ? bulut?.cizici : undefined;
+    if (cizici) s.trainer.renderView = (k: GsKamera, ctx: GPUCanvasContext) => cizici.ciz(k, ctx.getCurrentTexture().createView());
+    else delete s.trainer.renderView;
+  };
+  const bulutuBirak = () => {
+    if (!bulut) return;
+    if (diskSize > 0) diskYaz(0);
+    bulut.cizici.kapat();
+    bulut = null;
+  };
+  /** Photographs the trained scene along its capture path, reads the depth of every picture and makes the points. */
+  const bulutHazirla = async (ilerleme?: (oran: number) => void) => {
+    const taban = await bend.gaussianlar();
+    const { estimateDepth } = await import('../../depth.ts');
+    const sayi = Math.min(GORUNUM_SAYISI, g.pozlar.length), adim = 4 * sayi;
+    const tuval = document.createElement('canvas'), ctx = tuval.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('2D canvas unavailable');
+    const gorunumler: BulutGorunumu[] = [];
+    await bend.withBase(async () => {
+      for (let i = 0; i < sayi; i++) {
+        if (kapali() || !s.trainer) throw new Error('Training session is closed');
+        const p = g.pozlar[Math.round(i * (g.pozlar.length - 1) / Math.max(1, sayi - 1))];
+        const kamera = kameraOlcekle(p, GORUNUM_BOYU / Math.max(p.w, p.h));
+        const { data: rgba } = await s.trainer.renderViewPixels(kamera, 0, 0);
+        tuval.width = kamera.w;
+        tuval.height = kamera.h;
+        ctx.putImageData(new ImageData(rgba, kamera.w, kamera.h), 0, 0);
+        const d = await estimateDepth(tuval, { ham: true });
+        gorunumler.push({ kamera, rgba, d: resampleBilinear(d.data, d.width, d.height, kamera.w, kamera.h) });
+        ilerleme?.((i + 1) / adim);
+      }
+    });
+    let bitenler = sayi;
+    const nokta = await bulutKur(gorunumler, taban.data, taban.n, g.yukari, async () => {
+      ilerleme?.(Math.min(1, ++bitenler / adim));
+      await new Promise((coz) => setTimeout(coz));
+    });
+    if (kapali() || !s.trainer) throw new Error('Training session is closed');
+    const cizici = noktaCizici(s.trainer.device, s.trainer.canvasFormat, nokta);
+    // A point right in front of the lens would cover the picture.
+    cizici.ayar.yakin = 0.01 * bendRegion(g.kameralar, g.pivot, 0).halfLength;
+    bulut = { xyzr: nokta.xyzr, cizici, sekil: JSON.stringify(deformSpec(noDeform, g.kameralar, g.pivot, g.yukari)) };
+  };
   const g = {
     ...kameralar,
     bend: (strength: number, direction: BendDirection = 'yana') => g.deform({ kind: 'bend', strength, direction }),
@@ -746,13 +813,20 @@ function sahneGorunumu(
       (v) => { currentDeform = v; }, currentDeform, settings, uygula,
     ),
     fade: (enabled: boolean) => applyWithFlagRollback((v) => { fadeOn = v; }, fadeOn, enabled, uygula),
-    disk: (size: number) => applyWithFlagRollback(diskYaz, diskSize, size, uygula),
+    disk: async (size: number, ilerleme?: (oran: number) => void) => {
+      if (size > 0 && cekimYaz && !bulut) await bulutHazirla(ilerleme);
+      await applyWithFlagRollback(diskYaz, diskSize, size, uygula);
+    },
     gaussianlar: () => bend.gaussianlar(),
-    temizle: (indices: readonly number[]) => bend.temizle(indices),
+    temizle: async (indices: readonly number[]) => {
+      const geri = await bend.temizle(indices);
+      bulutuBirak();
+      return { geriAl: async () => { await geri.geriAl(); bulutuBirak(); } };
+    },
     yuzenleriTemizle: async (oran = YUZEN_VOKSEL_ORANI) => {
       const state = await bend.gaussianlar();
       const sonuc = yuzenleriBul(state.data, state.n, yuzenBolgesi(g.kameralar, noktalar, oran));
-      return { sonuc, geri: sonuc.indeksler.length ? await bend.temizle(sonuc.indeksler) : null };
+      return { sonuc, geri: sonuc.indeksler.length ? await g.temizle(sonuc.indeksler) : null };
     },
     // The file is the scene itself, never the slider's bent/faded/disc preview.
     plyBlob: async () => {
@@ -784,6 +858,19 @@ function sahneGorunumu(
     },
     kareCiz: async (k: GsKamera, hedef: CanvasRenderingContext2D) => {
       if (kapali() || !s.trainer) throw new Error('Training session is closed');
+      if (bulut && diskSize > 0) {
+        if (!klipYuzeyi) {
+          const tuval = new OffscreenCanvas(k.w, k.h), ctx = tuval.getContext('webgpu') as GPUCanvasContext | null;
+          if (!ctx) throw new Error('WebGPU canvas unavailable');
+          ctx.configure({ device: s.trainer.device, format: s.trainer.canvasFormat, alphaMode: 'opaque' });
+          klipYuzeyi = { tuval, ctx };
+        }
+        const { tuval, ctx } = klipYuzeyi;
+        if (tuval.width !== k.w || tuval.height !== k.h) { tuval.width = k.w; tuval.height = k.h; }
+        bulut.cizici.ciz(k, ctx.getCurrentTexture().createView());
+        hedef.drawImage(tuval, 0, 0); // same task: the picture is gone afterwards
+        return;
+      }
       const pixels = await s.trainer.renderViewPixels(k, 0, 0);
       hedef.putImageData(new ImageData(pixels.data, pixels.width, pixels.height), 0, 0);
     },
@@ -791,7 +878,7 @@ function sahneGorunumu(
   return {
     g,
     /** Training is about to continue on the untouched scene. */
-    efektleriSifirla() { currentDeform = noDeform; fadeOn = false; diskYaz(0); },
+    efektleriSifirla() { currentDeform = noDeform; fadeOn = false; diskYaz(0); bulutuBirak(); },
   };
 }
 
