@@ -8,7 +8,7 @@ import type { DavidMaskPrefetchLease } from './engine/vision/davidDepth.ts';
 import { resampleBilinear } from './engine/reconstruction/silhouette.ts';
 import { delikleriDoldur, type DelikOlcum } from './engine/reconstruction/maskeDelik.ts';
 import { da3Plausible, da3Preprocess, da3ToDisparity, da3DisparityShift, SHIFT_K } from './engine/vision/da3Mono.ts';
-import { kenarHizala, mergeTileDetail, tileGrid, type TileResult } from './engine/reconstruction/derinlikDetay.ts';
+import { kenarHizala, mergeTileDetail, settleContour, tileGrid, type TileResult } from './engine/reconstruction/derinlikDetay.ts';
 import { localInference, localInferenceAvailable, localModelAvailable, type RawTensor } from './engine/sidecarClient.ts';
 import type { MetricPhotoGeometry } from './engine/reconstruction/metricPhotoGeometry.ts';
 import { relativePhotoGeometry, type PhotoCameraInput } from './engine/reconstruction/photoPerspective.ts';
@@ -299,7 +299,7 @@ export type DepthEstimateOptions = {
   /** Publish an isolated coarse result before loading photo-only refinement models. */
   onPreview?: (depth: DepthResult) => void | Promise<void>;
   /** Delays segmentation until the first depth result is visible; inference is reused. */
-  prepareSubjectMask?: () => Promise<{ data: Float32Array; width: number; height: number } | undefined>;
+  prepareSubjectMask?: () => Promise<DepthEstimateOptions['subjectMask']>;
   /** Yalnız açık fotoğraf deneyi: normalize edilmemiş dispariteden perspektif geometri. */
   photoCamera?: PhotoCameraInput;
   /**
@@ -408,7 +408,9 @@ export type DepthEstimateOptions = {
    * VERİLMEZSE davranış AYNEN eskisi gibidir (depth-türevli maske + maskesiz
    * eğim sınırlayıcı): kamera/video yolu ve mevcut testler etkilenmez.
    */
-  subjectMask?: { data: Float32Array; width: number; height: number };
+  subjectMask?: { data: Float32Array; width: number; height: number;
+    /** The model's own answer before the dilation, same size: puts blurred contour pixels on one side. */
+    confidence?: Float32Array };
 };
 
 let estimator: Awaited<ReturnType<typeof pipeline<'depth-estimation'>>> | null = null;
@@ -862,6 +864,10 @@ export async function estimateDepth(
     const dis = new Float32Array(subject.length);
     for (let i = 0; i < subject.length; i++) dis[i] = subject[i] >= 0.5 ? 0 : 1;
     sahneDerinligi = limitDepthSlope(ic, outWidth, outHeight, dis);
+    if (subjectMask?.confidence) {
+      sahneDerinligi = settleContour(sahneDerinligi, resampleBilinear(subjectMask.confidence, subjectMask.width,
+        subjectMask.height, outWidth, outHeight), outWidth, outHeight);
+    }
   } else if (germeOncesi) {
     sahneDerinligi = limitDepthSlope(germeOncesi, outWidth, outHeight, null);
   }

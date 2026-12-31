@@ -1,4 +1,5 @@
 import type { BetweenRequest } from './betweenDepthWorker.ts';
+import type { CarryRequest } from './carryDepthWorker.ts';
 import type { PictureRequest } from './pictureWorker.ts';
 import { takePicture } from './videoPicture.ts';
 import type { VideoSurface, VideoSurfaceInput, VideoSurfaceState } from '../reconstruction/videoSurface.ts';
@@ -91,6 +92,11 @@ export class PictureReader extends OrderedWorker<PictureRequest, ImageData | nul
     super.stop();
     for (const frame of this.open) frame.close();
   }
+}
+
+/** Depth for the newest picture of a camera (carryDepth.ts); null until a depth map has come. */
+export class CarryDepthClient extends OrderedWorker<CarryRequest, Float32Array | null> {
+  constructor() { super(() => new Worker(new URL('./carryDepthWorker.ts', import.meta.url), { type: 'module' })); }
 }
 
 /** Depth for the pictures between two depth frames (betweenDepth.ts). */

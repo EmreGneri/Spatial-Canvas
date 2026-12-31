@@ -1,3 +1,5 @@
+import { minMaxPass } from './silhouette.ts';
+
 // Fotoğraf derinliği için iki saf (modelsiz, DOM'suz) aşama:
 //  - parça (tile) çıkarımı birleştirme: yüksek çözünürlüklü parçalardan YALNIZ
 //    yüksek frekans alınır, global yerleşim ve genlik korunur;
@@ -145,6 +147,38 @@ export function mergeTileDetail(
     if (accW[i] > 1e-6) depth[i] = Math.min(1, Math.max(0, depth[i] + (strength * accHp[i]) / accW[i]));
   }
   return used;
+}
+
+/** Depth step across a few pixels that parts two surfaces. */
+const CONTOUR_STEP = 0.1;
+
+/**
+ * Depth models blur a contour over a few pixels. Seen from the side those pixels hang between the subject
+ * and the background, and hair ends there. Give each one to one side: at the subject's outline by the
+ * model's `confidence` (before any dilation), elsewhere by the nearer level. Slopes stay as they are.
+ */
+export function settleContour(depth: Float32Array, confidence: Float32Array, w: number, h: number): Float32Array {
+  const extreme = (input: Float32Array, radius: number, takeMax: boolean) => {
+    const pass = new Float32Array(input.length), output = new Float32Array(input.length);
+    minMaxPass(input, pass, w, h, radius, true, takeMax);
+    minMaxPass(pass, output, w, h, radius, false, takeMax);
+    return output;
+  };
+  const r = Math.max(2, Math.round(Math.max(w, h) * 0.006));
+  const high = extreme(depth, r, true), low = extreme(depth, r, false);
+  const wideHigh = extreme(depth, r * 2, true), wideLow = extreme(depth, r * 2, false);
+  // Hair is seldom certain: below 0.3 it is more background than hair.
+  const subject = confidence.map(v => Number(v >= 0.3));
+  const anySubject = extreme(subject, r, true), allSubject = extreme(subject, r, false);
+  return depth.map((d, i) => {
+    const step = high[i] - low[i];
+    if (step < CONTOUR_STEP) return d;
+    const outline = anySubject[i] > 0 && allSubject[i] < 1;
+    // A step ends within the window. What goes on rising outside it is a slope.
+    if (!outline && wideHigh[i] - wideLow[i] > step * 1.5) return d;
+    const near = outline ? subject[i] > 0 : d - low[i] > step / 2;
+    return near ? Math.max(d, high[i] - 0.02) : Math.min(d, low[i] + 0.02);
+  });
 }
 
 export const KENAR_YARICAP = 6;

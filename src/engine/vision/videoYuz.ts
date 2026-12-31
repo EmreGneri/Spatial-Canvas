@@ -1,6 +1,7 @@
 import { onceRetry } from '../../depth.ts';
 import { ilerlemeliGetir } from '../../indirmeIlerleme.ts';
 import type { YuzRolyefi } from '../reconstruction/yuzRolyef.ts';
+import { estimateMaskShift, shiftLiveMask } from './liveMask.ts';
 
 export type VideoYuzIstek =
   | { tip: 'kur'; bayt: ArrayBuffer; wasmTabani: string }
@@ -14,8 +15,17 @@ const VITE_DEV = (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
 const WASM_TABANI = VITE_DEV ? '/node_modules/@mediapipe/tasks-vision/wasm' : '/mediapipe-wasm';
 /** A relief older than this is not reused for a later frame (the face has moved on). */
 export const VIDEO_YUZ_OMUR_MS = 600;
-/** Media seconds between a picture and the one its face relief was read from. */
-const VIDEO_YUZ_YAKIN = 0.15;
+/** Media seconds between a picture and the one its face relief was read from; the relief is moved along (kaydir). */
+const VIDEO_YUZ_YAKIN = 0.4;
+
+/** The relief read from `eski`, where that face is in `yeni`: a head turns away from its nose in 0.1 s. */
+function kaydir(r: YuzRolyefi, eski: ImageData, yeni: ImageData): YuzRolyefi {
+  const { width, height } = eski;
+  const kayma = estimateMaskShift({ data: r.agirlik, width, height }, eski, yeni);
+  const tasi = (data: Float32Array) => kayma && !kayma.lost ? shiftLiveMask({ data, width, height }, kayma) : data;
+  return { ...r, rel: tasi(r.rel), agirlik: tasi(r.agirlik), ust: r.ust && tasi(r.ust), ustAgirlik: r.ustAgirlik && tasi(r.ustAgirlik),
+    duzlem: r.duzlem && tasi(r.duzlem), digerleri: r.digerleri?.map((d) => kaydir(d, eski, yeni)) };
+}
 
 /**
  * Face relief per video frame. `iste` is called when a colour frame is grabbed (before depth
@@ -28,7 +38,7 @@ export class VideoYuz {
   private sira = 0;
   private kosan: { id: number; kare: ImageData; zaman: number } | null = null;
   private son: { kare: ImageData; rolyef: YuzRolyefi | null; an: number } | null = null;
-  private bulunan: { zaman: number; rolyef: YuzRolyefi | null }[] = [];
+  private bulunan: { zaman: number; rolyef: YuzRolyefi | null; kare: ImageData }[] = [];
   bozuk = false;
   private readonly isci: Worker;
 
@@ -41,7 +51,7 @@ export class VideoYuz {
       if (m.tip === 'hata') { this.kapat(); return; }
       const rolyef = m.rolyef && { ...m.rolyef, izgara: { genislik: k.kare.width, yukseklik: k.kare.height } };
       this.son = { kare: k.kare, rolyef, an: performance.now() };
-      this.bulunan = [...this.bulunan.slice(-63), { zaman: k.zaman, rolyef }];
+      this.bulunan = [...this.bulunan.slice(-31), { zaman: k.zaman, rolyef, kare: k.kare }];
     };
     isci.onerror = () => this.kapat();
   }
@@ -52,6 +62,15 @@ export class VideoYuz {
     this.kosan = { id, kare, zaman };
     const istek: VideoYuzIstek = { tip: 'bul', id, genislik: kare.width, yukseklik: kare.height, veri, guc, otomatik };
     this.isci.postMessage(istek, [veri]);
+  }
+
+  /** Offline clip: the relief of exactly this picture; waits for the worker instead of skipping. */
+  async bul(kare: ImageData, guc: number, otomatik: boolean): Promise<YuzRolyefi | null> {
+    const bosal = async () => { while (this.kosan) await new Promise((r) => setTimeout(r, 2)); };
+    await bosal();
+    this.iste(kare, guc, otomatik);
+    await bosal();
+    return this.son?.kare === kare ? this.son.rolyef : null;
   }
 
   al(kare: ImageData | undefined): YuzRolyefi | null {
@@ -70,11 +89,11 @@ export class VideoYuz {
     return s.rolyef;
   }
 
-  /** Pictures read ahead of the screen: the answer for the one closest to this media time, undefined = none near. */
-  yakin(zaman: number): YuzRolyefi | null | undefined {
-    let en: { zaman: number; rolyef: YuzRolyefi | null } | undefined;
+  /** The answer for the picture closest to this media time, moved to its own picture `kare`; undefined = none near. */
+  yakin(zaman: number, kare?: ImageData): YuzRolyefi | null | undefined {
+    let en: (typeof this.bulunan)[number] | undefined;
     for (const b of this.bulunan) if (Math.abs(b.zaman - zaman) <= VIDEO_YUZ_YAKIN && !(en && Math.abs(en.zaman - zaman) <= Math.abs(b.zaman - zaman))) en = b;
-    return en?.rolyef;
+    return en?.rolyef && kare && en.kare !== kare && en.kare.width === kare.width && en.kare.height === kare.height ? kaydir(en.rolyef, en.kare, kare) : en?.rolyef;
   }
 
   sifirla() { this.son = null; this.bulunan = []; }

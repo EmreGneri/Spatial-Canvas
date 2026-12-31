@@ -1041,10 +1041,9 @@ export function maskeKaydir(
   const y1 = Math.min(height, height + sy);
   const x0 = Math.max(0, sx);
   const x1 = Math.min(width, width + sx);
-  for (let y = y0; y < y1; y++) {
-    const kaynakSatir = (y - sy) * width;
-    const hedefSatir = y * width;
-    for (let x = x0; x < x1; x++) out[hedefSatir + x] = mask[kaynakSatir + (x - sx)];
+  if (x0 < x1) for (let y = y0; y < y1; y++) {
+    const kaynakSatir = (y - sy) * width - sx;
+    out.set(mask.subarray(kaynakSatir + x0, kaynakSatir + x1), y * width + x0);
   }
   return out;
 }
@@ -1793,6 +1792,8 @@ export function startLiveDepth(
      * wait a moment. Results of the copy carry `ahead` and belong to a picture not shown yet.
      */
     capture?: () => HTMLVideoElement | null;
+    /** Camera shown a moment late (cameraDelay.ts): label the picture as everything else there does. */
+    exactPicture?: () => boolean;
     onDiscontinuity?: (reason: 'seek' | 'loop' | 'scene-cut') => void;
     onStaleDrop?: (ageMs: number) => void;
     /** The model's RGB frame as soon as it is grabbed (before inference); same object as the result's colorFrame. */
@@ -2082,7 +2083,7 @@ export function startLiveDepth(
         const compute = await inferDepthLive(source, {
           adaptive,
           forceV2: opts.forceV2?.(),
-          exactPicture: source !== video,
+          exactPicture: source !== video || opts.exactPicture?.(),
           filter: opts.filter,
           maskForFrame: opts.maskForFrame,
           girdi: size,

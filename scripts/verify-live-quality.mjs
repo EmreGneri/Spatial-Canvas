@@ -32,7 +32,7 @@ console.log('OK live quality: Detaylı default, <1 Hz fallback');
 {
   const { readFileSync } = await import('node:fs');
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  assert.match(app, /shouldInfer: \(\) => \{\s*\/\/[^\n]*\n\s*if \(video\.paused\) return true;/, 'paused frame must infer even with prepared depth');
+  assert.match(app, /shouldInfer: \(\) => \{\s*(?:if \(klipteRef\.current\) return false;\s*)?\/\/[^\n]*\n\s*if \(video\.paused\) return true;/, 'paused frame must infer even with prepared depth');
   assert.match(app, /forceV2: \(\) => videoPreparingRef\.current \|\| video\.paused/, 'paused frame uses V2 at 378, not VDA');
   assert.match(app, /if \(!fromCache && !video\.paused && preparedVideoUsableRef\.current/, 'paused live result may replace the prepared frame');
   console.log('OK paused detailed frame wiring');

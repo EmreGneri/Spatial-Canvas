@@ -38,7 +38,7 @@ const bar = readFileSync(new URL('../src/ui/ExportBar.tsx', import.meta.url), 'u
   assert.ok(!/renderFromPose|upscale|scale\(/.test(m), '2B büyütme değil');
   const fin = m.slice(m.indexOf('} finally {'));
   for (const gerek of ['setPixelRatio(eskiDpr)', 'renderer.setSize(eskiBoyut.x, eskiBoyut.y)', 'composer.setPixelRatio(eskiDpr)',
-    'composer.setSize(eskiBoyut.x, eskiBoyut.y)', 'this.currentDpr = eskiCurrentDpr', 'pushSharedUniformsAll()']) {
+    'composer.setSize(eskiBoyut.x, eskiBoyut.y)', 'this.renderScale = 1', 'pushSharedUniformsAll()']) {
     assert.ok(fin.includes(gerek), `finally geri yüklemeli: ${gerek}`);
   }
   assert.ok(!/camera\.(aspect|position|fov)\s*=/.test(m), 'kamera oranı/pozu DEĞİŞMEZ: aynı kadraj');

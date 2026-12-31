@@ -23,7 +23,9 @@ export function alignPresentedMask(anchor: MaskAnchor, frame: MaskAnchor['colorF
 export function createPresentedMaskTracker(video: HTMLVideoElement, getAnchor: (time: number) => MaskAnchor | null,
   present: (mask: MaskAnchor | null, dx: number, dy: number, lost: boolean) => void,
   refresh?: (frame: ImageData, time: number) => void,
-  initialSize?: () => {width: number; height: number} | null) {
+  initialSize?: () => {width: number; height: number} | null,
+  /** What is on screen when that is not the element's newest picture (cameraDelay.ts). */
+  shown?: () => CanvasImageSource | null) {
   let tracking = false;
   let ctx: CanvasRenderingContext2D | null = null;
   let previous = -Infinity;
@@ -36,7 +38,7 @@ export function createPresentedMaskTracker(video: HTMLVideoElement, getAnchor: (
     if (ctx.canvas.width !== width) ctx.canvas.width = width;
     if (ctx.canvas.height !== height) ctx.canvas.height = height;
     try {
-      ctx.drawImage(video,0,0,width,height);
+      ctx.drawImage(shown?.() ?? video,0,0,width,height);
       return ctx.getImageData(0,0,width,height);
     } catch {
       return null;

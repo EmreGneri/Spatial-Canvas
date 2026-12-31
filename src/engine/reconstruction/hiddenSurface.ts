@@ -1,11 +1,14 @@
 import { inpaintMaskedPhoto } from './photo-inpaint.ts';
 import { resampleBilinear } from './silhouette.ts';
+import { fillTexture, stepsInside } from './textureFill.ts';
 import type { ShellMeshData } from './mesh.ts';
 
 /** Depth units (0..1). A smaller step is a slope of one surface, not an edge. */
 const STEP = 0.07;
 /** Local colour deviation of the visible background (sRGB). Above it a smooth fill would be a blotch. */
 const PLAIN = 0.045;
+/** Depth difference across a few pixels that parts two surfaces of one object: a chin over hair, a hand over a coat. */
+const STEEP = 0.1;
 
 export interface HiddenSurfaceInput {
   depth: Float32Array; width: number; height: number;
@@ -13,17 +16,23 @@ export interface HiddenSurfaceInput {
   mask?: Float32Array | null;
   rgb: Float32Array; rgbWidth: number; rgbHeight: number;
 }
-export interface HiddenSurface {
+export interface HiddenLayer {
   width: number; height: number;
-  /** Continued background depth. Never in front of the photo's own surface. */
+  /** Continued depth. Never in front of the photo's own surface. */
   depth: Float32Array;
-  /** 1 where the subject hides a background plain enough to continue. Elsewhere the photo stays as it was. */
+  /** 1 where there is something to draw. Elsewhere the photo stays as it was. */
   covered: Uint8Array;
-  /** sRGB, 0..1. */
+  /** sRGB, 0..1, `rgbWidth` × `rgbHeight`. */
   rgb: Float32Array;
+  rgbWidth: number; rgbHeight: number;
+}
+/** The background behind the subject. */
+export interface HiddenSurface extends HiddenLayer {
+  /** The rest of the subject behind its nearer parts, in front of the background. */
+  inner: HiddenLayer | null;
   /**
    * RGBA for `tornAt` (sourceColor.ts). Red: nearest depth around the sample. Green: how surely the
-   * step beside it is a subject in front of the background, 0 where `covered` is 0.
+   * step beside it uncovers one of these layers, 0 where `covered` is 0.
    */
   edges: Uint8Array;
 }
@@ -84,49 +93,112 @@ function nearObjects(depth: Float32Array, top: Float32Array, bottom: Float32Arra
 }
 
 /**
- * One photo shows nothing behind its subject. Continue the surrounding depth and colour there, as a
- * second surface that is only drawn when the camera leaves the front view. It is an estimate: smooth
- * by design, so that it never invents an object.
+ * Both sides of the steep steps inside `area`, each as a band that follows its own surface for `reach`
+ * pixels: `near` hides something, `far` shows what it is. A slope belongs to neither. `steps`: from the edge.
  */
-export function buildHiddenSurface(input: HiddenSurfaceInput, size = 384): HiddenSurface | null {
-  const scale = Math.min(1, size / Math.max(input.width, input.height));
-  const w = Math.max(2, Math.round(input.width * scale)), h = Math.max(2, Math.round(input.height * scale));
-  const fit = (a: Float32Array) => resampleBilinear(a, input.width, input.height, w, h);
-  const depth = fit(input.depth), mask = input.mask ? fit(input.mask) : null;
+function stepSides(depth: Float32Array, area: Uint8Array, w: number, h: number, reach: number) {
+  const low = box(depth.map((d, i) => area[i] ? d : 9), w, h, 2, 1), high = box(depth.map((d, i) => area[i] ? d : -9), w, h, 2, -1);
+  const around = box(depth, w, h, 5, 1), ends = new Float32Array(w * h);
+  for (let i = 0; i < ends.length; i++) {
+    const step = high[i] - low[i];
+    // The outer quarter of a step belongs to its side; pixels in between are blurred contour. What keeps falling
+    // away right behind it is such a contour too, not the surface that the step uncovers.
+    if (area[i] && step > STEEP && depth[i] - low[i] < step / 4 && depth[i] - around[i] < 0.03) ends[i] = 1;
+  }
+  const uncovers = box(ends, w, h, 4, -1);
+  const flood = (side: 1 | -1, limit: number, not?: Uint8Array) => {
+    const band = new Uint8Array(w * h), steps = new Int32Array(w * h), other = new Float32Array(w * h), queue: number[] = [];
+    for (let i = 0; i < band.length; i++) {
+      if (not?.[i] || (side < 0 ? !ends[i]
+        : !area[i] || !uncovers[i] || high[i] - low[i] < STEEP || high[i] - depth[i] > (high[i] - low[i]) / 4)) continue;
+      band[i] = 1; other[i] = side > 0 ? low[i] : high[i]; queue.push(i);
+    }
+    for (let k = 0; k < queue.length; k++) {
+      const i = queue[k], x = i % w;
+      if (steps[i] >= limit) continue;
+      for (const j of [x > 0 ? i - 1 : i, x < w - 1 ? i + 1 : i, i >= w ? i - w : i, i < w * (h - 1) ? i + w : i]) {
+        if (band[j] || !area[j] || not?.[j] || Math.abs(depth[j] - depth[i]) > 0.03 || side * (depth[j] - other[i]) < STEP) continue;
+        band[j] = 1; steps[j] = steps[i] + 1; other[j] = other[i]; queue.push(j);
+      }
+    }
+    return { band, steps };
+  };
+  const { band: near, steps } = flood(1, reach);
+  return { near, steps, far: flood(-1, Math.round(reach * 1.5), near).band };
+}
 
-  const radius = Math.max(2, Math.round(Math.max(w, h) * 0.026));
-  const top = box(depth, w, h, radius, -1), bottom = box(depth, w, h, radius, 1);
-  const near = mask?.some(v => v >= 0.3) ? mask.map(v => Number(v >= 0.3)) : nearObjects(depth, top, bottom, w, h);
-  if (!near) return null;
-  // Matting and depth both blur the contour; its mixed pixels are not background.
-  const grown = box(near, w, h, Math.max(2, Math.round(Math.max(w, h) * 0.018)), -1);
-  let known = false;
-  for (let i = 0; i < grown.length && !known; i++) known = grown[i] === 0;
-  if (!known) return null;
+const grow = (area: Uint8Array, w: number, h: number, radius: number) =>
+  Uint8Array.from(box(Float32Array.from(area), w, h, Math.abs(radius), radius > 0 ? -1 : 1));
 
-  const rgb = new Float32Array(w * h * 3), packed = new Float32Array(w * h * 3);
-  const sx = input.rgbWidth / w, sy = input.rgbHeight / h;
+/** Area average, for a picture that is larger than the grid. */
+function shrink(input: Float32Array, width: number, height: number, w: number, h: number) {
+  const rgb = new Float32Array(w * h * 3), sx = width / w, sy = height / h;
   for (let y = 0; y < h; y++) {
     const y0 = Math.floor(y * sy), y1 = Math.max(y0 + 1, Math.floor((y + 1) * sy));
     for (let x = 0; x < w; x++) {
       const to = (y * w + x) * 3, x0 = Math.floor(x * sx), x1 = Math.max(x0 + 1, Math.floor((x + 1) * sx));
       const n = (x1 - x0) * (y1 - y0);
       for (let v = y0; v < y1; v++) for (let u = x0; u < x1; u++) {
-        const from = (v * input.rgbWidth + u) * 3;
-        rgb[to] += input.rgb[from]; rgb[to + 1] += input.rgb[from + 1]; rgb[to + 2] += input.rgb[from + 2];
+        const from = (v * width + u) * 3;
+        rgb[to] += input[from]; rgb[to + 1] += input[from + 1]; rgb[to + 2] += input[from + 2];
       }
       rgb[to] /= n; rgb[to + 1] /= n; rgb[to + 2] /= n;
-      packed[to] = depth[y * w + x];
     }
   }
+  return rgb;
+}
+
+const gridSize = (width: number, height: number, size: number) => {
+  const scale = Math.min(1, size / Math.max(width, height));
+  return { w: Math.max(2, Math.round(width * scale)), h: Math.max(2, Math.round(height * scale)) };
+};
+
+/** The same input with a picture no larger than `buildHiddenSurface` reads, to hand to a worker. */
+export function hiddenSurfaceInput(input: HiddenSurfaceInput, size = 384): HiddenSurfaceInput {
+  const { w, h } = gridSize(input.width, input.height, size);
+  return { depth: input.depth, width: input.width, height: input.height, mask: input.mask,
+    rgb: shrink(input.rgb, input.rgbWidth, input.rgbHeight, w * 2, h * 2), rgbWidth: w * 2, rgbHeight: h * 2 };
+}
+
+/**
+ * One photo shows nothing behind its subject. Continue the surrounding depth and colour there, as a
+ * second surface that is only drawn when the camera leaves the front view. It is an estimate.
+ *
+ * The quick one is smooth, so it covers only plain backgrounds. `textured` (a second or two) continues the
+ * picture's own texture behind every object, and the subject's own surface behind its nearer parts.
+ */
+export function buildHiddenSurface(input: HiddenSurfaceInput, size = 384, textured = false): HiddenSurface | null {
+  const { w, h } = gridSize(input.width, input.height, size);
+  const fit = (a: Float32Array) => resampleBilinear(a, input.width, input.height, w, h);
+  const depth = fit(input.depth), mask = input.mask ? fit(input.mask) : null;
+
+  const radius = Math.max(2, Math.round(Math.max(w, h) * 0.026));
+  const top = box(depth, w, h, radius, -1), bottom = box(depth, w, h, radius, 1);
+  const near = mask?.some(v => v >= 0.3) ? mask.map(v => Number(v >= 0.3)) : nearObjects(depth, top, bottom, w, h);
+  if (!near && !textured) return null;
+  // Matting and depth both blur the contour; its mixed pixels are not background.
+  const rim = Math.max(2, Math.round(Math.max(w, h) * 0.018));
+  const grown = near ? box(near, w, h, rim, -1) : new Float32Array(w * h);
+  // Objects of the background, and nearer parts of the subject itself.
+  const reach = Math.round(Math.max(w, h) * 0.07);
+  if (textured) {
+    const objects = grow(stepSides(depth, Uint8Array.from(grown, v => Number(!v)), w, h, reach).near, w, h, 2);
+    for (let i = 0; i < grown.length; i++) if (objects[i]) grown[i] = 1;
+  }
+  let known = 0;
+  for (const v of grown) known += Number(!v);
+  if (!known || known === grown.length) return null;
+
+  const rgb = shrink(input.rgb, input.rgbWidth, input.rgbHeight, w, h), packed = new Float32Array(w * h * 3);
+  for (let i = 0; i < depth.length; i++) packed[i * 3] = depth[i];
   // The estimate is only as good as its surroundings are plain. Carry their local deviation into the hole.
-  const reach = Math.max(2, Math.round(Math.max(w, h) * 0.02));
+  const span = Math.max(2, Math.round(Math.max(w, h) * 0.02));
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x;
     if (grown[i]) continue;
     let sum = 0, count = 0;
-    for (const j of [Math.max(0, x - reach) - x, Math.min(w - 1, x + reach) - x,
-      (Math.max(0, y - reach) - y) * w, (Math.min(h - 1, y + reach) - y) * w]) {
+    for (const j of [Math.max(0, x - span) - x, Math.min(w - 1, x + span) - x,
+      (Math.max(0, y - span) - y) * w, (Math.min(h - 1, y + span) - y) * w]) {
       if (grown[i + j]) continue;
       for (let k = 0; k < 3; k++) sum += Math.abs(rgb[(i + j) * 3 + k] - rgb[i * 3 + k]);
       count += 3;
@@ -134,23 +206,53 @@ export function buildHiddenSurface(input: HiddenSurfaceInput, size = 384): Hidde
     packed[i * 3 + 1] = count ? sum / count : 0;
   }
   const filled = inpaintMaskedPhoto(rgb, w, h, grown), far = inpaintMaskedPhoto(packed, w, h, grown);
-  const hidden = new Float32Array(w * h), covered = new Uint8Array(w * h), edges = new Uint8Array(w * h * 4);
   const ramp = (value: number, from: number, to: number) => Math.max(0, Math.min(1, (value - from) / (to - from)));
+  let colours = filled, k = 1, inner: HiddenLayer | null = null;
+  if (textured) {
+    k = 2;
+    const large = shrink(input.rgb, input.rgbWidth, input.rgbHeight, w * 2, h * 2);
+    colours = fillTexture(rgb, w, h, Uint8Array.from(grown), filled, large);
+    // On a plain background the smooth estimate is right, and patches could only add marks.
+    for (let i = 0; i < colours.length / 3; i++) {
+      const x = i % (w * 2), at = ((i - x) / (w * 2) >> 1) * w + (x >> 1);
+      if (!grown[at]) continue;
+      const t = ramp(far[at * 3 + 1], PLAIN * 0.35, PLAIN);
+      for (let c = 0; c < 3; c++) colours[i * 3 + c] = colours[i * 3 + c] * t + filled[at * 3 + c] * (1 - t);
+    }
+    // Behind a nearer part of the subject lies the rest of the subject. Those gaps are narrow: smooth is enough.
+    const front = Uint8Array.from(depth, (d, i) => Number(!!near?.[i] && d - far[i * 3] > STEP));
+    const sides = stepSides(depth, grow(front, w, h, -4), w, h, reach);
+    if (sides.far.some(v => v)) {
+      // On its outer side the same hand hides the background.
+      const outline = stepsInside(Uint8Array.from(near!), w, h);
+      const part = grow(sides.near.map((v, i) => Number(v && sides.steps[i] < outline[i])), w, h, 2)
+        .map((v, i) => Number(v && near![i] && !sides.far[i]));
+      const other = Float32Array.from(sides.far, v => Number(!v)), level = inpaintMaskedPhoto(packed, w, h, other);
+      inner = { width: w, height: h, covered: part, depth: depth.map((d, i) => Math.min(level[i * 3], d - 0.004)),
+        rgb: inpaintMaskedPhoto(rgb, w, h, other), rgbWidth: w, rgbHeight: h };
+    }
+  }
+  // A contour is a few pixels wide. Farther away the subject may simply curve, and must stay whole.
+  const close = Math.max(3, Math.round(Math.max(w, h) * 0.0105));
+  const high = box(depth, w, h, close, -1), low = box(depth, w, h, close, 1);
+  // A steep fall far from the outline is one surface, however far it falls.
+  const deep = mask && near ? grow(Uint8Array.from(near), w, h, -rim) : null;
+  const hidden = new Float32Array(w * h), covered = new Uint8Array(w * h), edges = new Uint8Array(w * h * 4);
   for (let i = 0; i < hidden.length; i++) {
     hidden[i] = Math.min(far[i * 3], depth[i] - 0.004);
     // Beside the subject the photo itself is the background. There is nothing to add.
-    covered[i] = Number(grown[i] > 0 && top[i] - far[i * 3] > STEP && far[i * 3 + 1] < PLAIN);
-    edges[i * 4] = Math.round(255 * top[i]);
+    covered[i] = Number(grown[i] > 0 && top[i] - far[i * 3] > STEP && (textured || far[i * 3 + 1] < PLAIN));
+    edges[i * 4] = Math.round(255 * high[i]);
     edges[i * 4 + 3] = 255;
-    // Only where the far side is the background: an arm over the body keeps its connection.
-    if (!covered[i] || bottom[i] - far[i * 3] > STEP) continue;
-    edges[i * 4 + 1] = Math.round(255 * ramp(top[i] - bottom[i], STEP, STEP * 1.7));
+    // Only where the estimate continues the far side. Elsewhere the subject keeps its connection.
+    if (!inner?.covered[i] && (!covered[i] || deep?.[i] || low[i] - far[i * 3] > STEP)) continue;
+    edges[i * 4 + 1] = Math.round(255 * ramp(high[i] - low[i], STEP, STEP * 1.7));
   }
-  return { width: w, height: h, depth: hidden, covered, rgb: filled, edges };
+  return { width: w, height: h, depth: hidden, covered, rgb: colours, rgbWidth: w * k, rgbHeight: h * k, inner, edges };
 }
 
 /** The covered part as a grid of triangles, on the same coordinates as the photo surface. */
-export function hiddenShell(surface: HiddenSurface, worldHeight: number, depthRange: number, aspect: number,
+export function hiddenShell(surface: HiddenLayer, worldHeight: number, depthRange: number, aspect: number,
   cameraDistance: number, gridSize = 160): ShellMeshData | null {
   const { width, height, depth, covered } = surface, side = gridSize + 1, count = side * side;
   const positions = new Float32Array(count * 3), uvs = new Float32Array(count * 2), normals = new Float32Array(count * 3);

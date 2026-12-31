@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Engine } from '../engine';
-import { exportPly, exportPNG, exportWebM, pngBoyutu, type PngBoyut } from '../engine/export';
+import type { CameraMove } from '../engine/cameraMove';
+import { downloadBlob, exportPly, exportPNG, exportWebM, pngBoyutu, type PngBoyut } from '../engine/export';
 import { SPLAT_FLATTEN } from '../shaders/splatMaterial';
 import { imzaCiz } from './imzaCiz';
+import { KLIP_FPS, type KlipOrani } from './klipKodla';
+import { mp4Cek, type KlipVideosu } from './mp4Cek';
 import { dugme as temaDugme, renk, SANS, yaricap, yazi } from './tema';
 
 /**
@@ -18,6 +21,10 @@ import { dugme as temaDugme, renk, SANS, yaricap, yazi } from './tema';
  * Burada üçü tek şeritte toplanır: süre açıkça seçilir, kayıt geri sayımla
  * ilerler, sonuç şeridin kendi durum satırında görünür.
  *
+ * MP4 (2026-12-31, Emre): kare kare klip (`mp4Cek.ts`). Buradaki düğme ve seçimler yalnız denemek
+ * içindir; asıl çıktı ekranı Zeynep'in. Ekranın çağıracağı üç şey: `mp4Cek`, `engine.setCameraMove`,
+ * `klipVideosu`.
+ *
  * SAHİPLİK: `engine/export.ts` (Emre) DEĞİŞMEDİ — bu dosya yalnız onu çağırır.
  * İmza da motor tarafına dokunmadan, ara bir 2D canvas üzerinde çizilir.
  */
@@ -26,20 +33,44 @@ const SURELER = [5, 10, 20] as const;
 
 type Durum =
   | { tip: 'bos' }
-  | { tip: 'calisiyor'; etiket: string; kalanSn?: number }
+  | { tip: 'calisiyor'; etiket: string; kalanSn?: number; yuzde?: number }
   | { tip: 'bitti'; mesaj: string }
   | { tip: 'hata'; mesaj: string };
 
-export function ExportBar({ engine, say, preparing = false }: { engine: Engine | null; say: (mesaj: string) => void; preparing?: boolean }) {
+interface ExportBarProps {
+  engine: Engine | null;
+  say: (mesaj: string) => void;
+  preparing?: boolean;
+  /** Yüklenmiş video var; canlı kamera açık (kare kare çekilemez, dosyası yok). */
+  video?: boolean;
+  kamera?: boolean;
+  klipVideosu?: () => KlipVideosu | null;
+}
+
+export function ExportBar({ engine, say, preparing = false, video = false, kamera = false, klipVideosu }: ExportBarProps) {
   const [sure, setSure] = useState<number>(5);
   const [imza, setImza] = useState(true);
   const [pngBoyut, setPngBoyut] = useState<PngBoyut>('mevcut');
   const [durum, setDurum] = useState<Durum>({ tip: 'bos' });
+  const [oran, setOran] = useState<KlipOrani>('16:9');
+  const [hareket, setHareket] = useState<CameraMove | ''>('yay');
+  const [geriSar, setGeriSar] = useState(false);
   const sayacRef = useRef<number | null>(null);
+  const cekimRef = useRef<AbortController | null>(null);
 
-  useEffect(() => () => { if (sayacRef.current !== null) clearInterval(sayacRef.current); }, []);
+  useEffect(() => () => {
+    if (sayacRef.current !== null) clearInterval(sayacRef.current);
+    cekimRef.current?.abort();
+  }, []);
+
+  // Seçilen hareket ekranda bir tur oynar: klipte ne çıkacağı basmadan görünür.
+  function hareketSec(h: CameraMove | '') {
+    setHareket(h);
+    engine?.setCameraMove(h || null);
+  }
 
   const mesgul = preparing || durum.tip === 'calisiyor';
+  const cekiliyor = durum.tip === 'calisiyor' && durum.yuzde !== undefined;
 
   function bitir(mesaj: string) {
     setDurum({ tip: 'bitti', mesaj });
@@ -123,6 +154,32 @@ export function ExportBar({ engine, say, preparing = false }: { engine: Engine |
     }
   }
 
+  async function mp4Kaydet() {
+    if (!engine || mesgul || kamera) return;
+    const cekim = cekimRef.current = new AbortController();
+    const basla = performance.now();
+    setDurum({ tip: 'calisiyor', etiket: 'klip çekiliyor', yuzde: 0 });
+    try {
+      let son = 0;
+      const { blob, kap, kareSayisi } = await mp4Cek(engine, {
+        hareket: hareket || null, oran, sureSn: sure, imza, geriSar, video: klipVideosu?.() ?? null,
+      }, (p) => {
+        const yuzde = Math.floor(p * 100);
+        if (yuzde === son) return;
+        son = yuzde;
+        setDurum({ tip: 'calisiyor', etiket: 'klip çekiliyor', yuzde, kalanSn: Math.ceil((performance.now() - basla) / 1000 * (1 - p) / p) });
+      }, cekim.signal);
+      downloadBlob(blob, `spatial-canvas-${Date.now()}.${kap}`);
+      // MP4 kodlayıcısı olmayan tarayıcıda dosya WebM çıkar: adı neyse o yazılır.
+      bitir(`${kap === 'mp4' ? 'MP4' : 'WebM (bu tarayıcı MP4 yazamıyor)'} indirildi · ${oran} · ${(kareSayisi / KLIP_FPS).toFixed(1)} sn${imza ? ' · imzalı' : ''}`);
+    } catch (e) {
+      if (cekim.signal.aborted) bitir('klip bırakıldı');
+      else hata('MP4 HATA', e);
+    } finally {
+      cekimRef.current = null;
+    }
+  }
+
   function plyIndir() {
     if (!engine || mesgul) return;
     const snap = engine.gaussianSnapshot();
@@ -162,12 +219,47 @@ export function ExportBar({ engine, say, preparing = false }: { engine: Engine |
       </select>
 
       <span style={grupStyle}>
+        {cekiliyor ? (
+          <button type="button" style={dugme} onClick={() => cekimRef.current?.abort()} title="klip çekimini bırak, dosya inmez">
+            vazgeç
+          </button>
+        ) : (
+          <button
+            type="button"
+            style={dugme}
+            disabled={!engine || mesgul || kamera}
+            onClick={mp4Kaydet}
+            title={kamera ? 'canlı kamera kare kare çekilemez; WebM ile kaydet'
+              : `1080p klip: ${sure} saniye, her kare tek tek çizilir (takılmaz, çekim süresi bilgisayara bağlı)`}
+          >
+            MP4
+          </button>
+        )}
+        <select value={oran} disabled={mesgul} onChange={(e) => setOran(e.target.value as KlipOrani)}
+          title="MP4 şekli: resmin yüksekliği kareyi doldurur" aria-label="MP4 şekli" style={{ ...dugme, padding: '0 6px' }}>
+          <option value="16:9">yatay 16:9</option>
+          <option value="9:16">dikey 9:16</option>
+        </select>
+        <select value={hareket} disabled={!engine || mesgul} onChange={(e) => hareketSec(e.target.value as CameraMove | '')}
+          title="MP4 çekilirken kamera ne yapsın. Derinlik kamera dönünce belli olur; seçince ekranda bir tur oynar" aria-label="MP4 kamera hareketi"
+          style={{ ...dugme, padding: '0 6px' }}>
+          <option value="yay">kamera sağa sola</option>
+          <option value="salla">kamera hafif sallanır</option>
+          <option value="yaklas">kamera yaklaşır</option>
+          <option value="">kamera sabit (düz görünür)</option>
+        </select>
+        {video && (
+          <label style={imzaEtiketi} title="MP4: videonun yarısı ileri, yarısı geri oynar; son kare ilk kareye bağlanır">
+            <input type="checkbox" checked={geriSar} disabled={mesgul} onChange={(e) => setGeriSar(e.target.checked)} />
+            video ileri-geri
+          </label>
+        )}
         <button
           type="button"
           style={dugme}
           disabled={!engine || mesgul}
           onClick={webmKaydet}
-          title={`sahneyi ${sure} saniye kaydet ve WebM olarak indir`}
+          title={`ekranı ${sure} saniye canlı kaydet ve WebM olarak indir`}
         >
           WebM
         </button>
@@ -198,13 +290,14 @@ export function ExportBar({ engine, say, preparing = false }: { engine: Engine |
         PLY
       </button>
 
-      <label style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 32, padding: '0 4px', color: renk.metinSolgun, fontSize: yazi.kucuk, cursor: 'pointer' }} title="çıktının köşesine küçük proje imzası ekle">
+      <label style={imzaEtiketi} title="çıktının köşesine küçük proje imzası ekle">
         <input type="checkbox" checked={imza} disabled={mesgul} onChange={(e) => setImza(e.target.checked)} />
         imza
       </label>
 
       <span style={durumStyle(durum)}>
         <span role="status" aria-atomic="true">{durumMetni(durum)}</span>
+        {durum.tip === 'calisiyor' && durum.yuzde !== undefined && <span aria-hidden="true"> · %{durum.yuzde}</span>}
         {durum.tip === 'calisiyor' && durum.kalanSn !== undefined && (
           <span aria-hidden="true"> · {durum.kalanSn} sn</span>
         )}
@@ -245,8 +338,14 @@ const seritStyle: CSSProperties = {
 // ve 3 px yarıçaptı (ölçüldü).
 const dugme: CSSProperties = temaDugme(false);
 
+const imzaEtiketi: CSSProperties = {
+  display: 'flex', gap: 6, alignItems: 'center', minHeight: 32, padding: '0 4px',
+  color: renk.metinSolgun, fontSize: yazi.kucuk, cursor: 'pointer',
+};
+
 const grupStyle: CSSProperties = {
   display: 'flex',
+  flexWrap: 'wrap',
   gap: 4,
   alignItems: 'center',
   padding: 4,

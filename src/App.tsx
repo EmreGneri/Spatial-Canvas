@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { yuzNoktalari } from './engine/vision/yuzTespit';
 import { videoYuzYukle, type VideoYuz } from './engine/vision/videoYuz';
 import { beginPhotoMeasurement } from './engine/photoMeasurement';
-import { yuzleriBirlestir, yuzRolyefHaritasi, type YuzRolyefi } from './engine/reconstruction/yuzRolyef';
+import { yuzler, yuzleriBirlestir, yuzRolyefHaritasi, type YuzRolyefi } from './engine/reconstruction/yuzRolyef';
 import { photoPerspectiveEnabled, type PhotoCameraInput } from './engine/reconstruction/photoPerspective';
 import { readExifFocal } from './vendor/splat.js/io/exif.js';
 import { estimateDepth, depthDevice, FOTO_KALITE, loadDepthModel, luminanceHeightMap, resetLuminanceState } from './depth';
@@ -12,8 +12,9 @@ import { segmentForeground, preloadPhotoMaskBytes } from './engine/reconstructio
 import { resampleBilinear } from './engine/reconstruction/silhouette';
 import { captureLiveMask, estimateMaskShift, shiftLiveMask } from './engine/vision/liveMask';
 import { createPresentedMaskTracker, type MaskAnchor } from './engine/vision/presentedMask';
-import { BetweenDepthClient, PictureReader, VideoSurfaceClient, type PreparedSurface } from './engine/vision/videoSurfaceClient';
+import { BetweenDepthClient, CarryDepthClient, PictureReader, VideoSurfaceClient, type PreparedSurface } from './engine/vision/videoSurfaceClient';
 import type { VideoSurfaceState } from './engine/reconstruction/videoSurface';
+import { CameraDelay, cameraDelaySupported } from './engine/vision/cameraDelay';
 import { lookaheadSupported, mediaDelta, MediaTimeline, VideoLookahead } from './engine/vision/lookahead';
 import { onNextPicture } from './engine/vision/videoPicture';
 import { fastMaskModel, loadPersonMaskWorker, type PersonMask, type PersonMaskWorker } from './engine/vision/personMask';
@@ -38,6 +39,8 @@ import { MetricsPanel } from './ui/MetricsPanel';
 import { NodeGraphEditor } from './ui/NodeGraphEditor';
 import { TrackerOverlay } from './ui/TrackerOverlay';
 import { ExportBar } from './ui/ExportBar';
+import { yatayOrtanca } from './ui/klipKadraj';
+import type { KlipVideosu } from './ui/mp4Cek';
 import { TransportSerit } from './ui/TransportSerit';
 import { LiveVideoControls, type LiveVideoStats } from './ui/LiveVideoControls';
 import { liveGeometryAgeMs } from './ui/liveVideoStats';
@@ -74,7 +77,7 @@ import * as THREE from 'three';
 import { type TrackedTarget, type TrackerModu } from './engine/vision/tracker';
 import { TrackerClient } from './engine/vision/trackerClient';
 import {
-  canliGirdiBoyutu, isitLiveModel, liveDepthKullanilabilir, liveGrabSize,
+  canliGirdiBoyutu, estimateDepthLive, isitLiveModel, LIVE_DETAILED_INPUT, liveDepthKullanilabilir, liveGrabSize,
   startLiveDepth, type LiveDepthResult,
 } from './engine/vision/liveDepth';
 import { yetenekRaporu } from './engine/vision/yetenek';
@@ -113,6 +116,8 @@ const PREPARING_LIVE_INFER_MS = 500;
 const MASK_NEIGHBOUR = 0.05;
 /** Depth frames further apart than this (s) are not carried to the pictures between them. */
 const BETWEEN_MAX_GAP = 1;
+/** Camera: without a finished relief for this long, depth frames are shown as they come and no picture waits. */
+const CARRY_HELD_MS = 500;
 /** Slow device: a picture between two masks this far apart (s) takes the closer one, at most half of it away. */
 const MASK_BRIDGE = 0.35;
 const VIDEO_STAGE_LABEL: Record<VideoDepthProgress['stage'], string> = {
@@ -293,6 +298,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   const maskPreparingRef = useRef(false);
   const preparedFrameTimeRef = useRef(-Infinity);
   const preparedFramePresenterRef = useRef<((frame: LiveDepthResult) => void) | null>(null);
+  /** An offline clip owns the engine's geometry: live results wait until it ends. */
+  const klipteRef = useRef(false);
+  /** Starts one clip of the uploaded video: gives every picture its own depth, mask and face. */
+  const klipKaresiRef = useRef<(() => Pick<KlipVideosu, 'kare' | 'yer'>) | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   /** Bumped by teardownSource; async source paths bail out once it moves (sourceGuard.ts). */
   const sourceGenRef = useRef(0);
@@ -584,6 +593,8 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     liveDepthStopRef.current = null;
     videoMaskRequestRef.current = null;
     videoDepthRefreshRef.current = null;
+    klipKaresiRef.current = null;
+    klipteRef.current = false; // a running clip stops at its next frame; the new source must not wait for it
     setLiveRates({ model: 0, flow: 0 });
     // GÜN 6 (madde 4): canlı home modunu kapat — sonraki fotoğraf yolu toptan
     // yazar (eski davranış korunur).
@@ -746,7 +757,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           }
         }
         if (!isCurrent()) throw new Error('Photo source changed');
-        return mask ? { data: mask, width: maskW, height: maskH } : undefined;
+        return mask ? { data: mask, width: maskW, height: maskH, confidence: maskConfidence } : undefined;
       }
       if (!progressive) await prepareMask();
 
@@ -817,7 +828,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             // Manzara/ufuk sahnesinde kişi yok: DAViD insan maskesi (~6 sn WebGPU) boşa koşmasın.
             // Yalnız 'doğa/sahne': etiketli sette hiçbir kişi fotoğrafı bu sınıfa düşmedi (olc-kategori.mjs).
             insanMaskesiniAtla: async () => (await kategoriBelirle()).kategori === 'doğa/sahne',
-            ...(mask ? { subjectMask: { data: mask, width: maskW, height: maskH } } : {}) },
+            ...(mask ? { subjectMask: { data: mask, width: maskW, height: maskH, confidence: maskConfidence } } : {}) },
         ));
         if (!isCurrent()) return;
         measurementMeta.depthModel = depth.sourceModel;
@@ -936,7 +947,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     const processFrame = () => {
       scheduled = false;
       // Model devraldıysa vekil susar (rVFC zinciri kendi kendini besler).
-      if (!luminanceActiveRef.current) return;
+      if (!luminanceActiveRef.current || klipteRef.current) return;
       // Video ilk kareyi çözmeden drawImage boş/hatalı çizer.
       if (source instanceof HTMLVideoElement && source.readyState < 2) return;
       const t0 = performance.now();
@@ -1144,14 +1155,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     let requestedRevision = segmentRevisionRef.current;
     let lastDepth: LiveDepthResult | null = null;
     // Uploaded video: masks and depth are computed from a copy that plays a moment ahead and are
-    // shown with their own picture. Null (camera, short clip, unsupported): the direct path below.
-    const lookahead = label === 'video' && lookaheadSupported(video)
-      ? new VideoLookahead(video) : null;
+    // shown with their own picture. A camera cannot be read ahead: its pictures wait a moment for theirs
+    // instead (cameraDelay.ts). Null (short clip, unsupported): the direct path below.
+    const camera = label === 'kamera' && cameraDelaySupported(video) && !liveInterpolationEnabled() ? new CameraDelay(video) : null;
+    const lookahead = camera ?? (label === 'video' && lookaheadSupported(video) ? new VideoLookahead(video) : null);
     const stopLookahead = () => {
       if (!lookahead) return;
       lookahead.stop();
       surfaces?.stop();
       between?.stop();
+      carrier?.stop();
       pictureReader?.stop();
       engineRef.current?.followPicture(null);
     };
@@ -1178,17 +1191,64 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     const surfacesAhead = new WeakMap<LiveDepthResult, PreparedSurface>();
     let surfaceState: VideoSurfaceState | null = null;
     // The pictures between two depth frames get their own geometry, carried along the motion (`?araDerinlik=0`: off).
-    const between = lookahead && new URLSearchParams(location.search).get('araDerinlik') !== '0' ? new BetweenDepthClient() : null;
-    const pictureReader = between && new PictureReader();
+    const between = lookahead && !camera && new URLSearchParams(location.search).get('araDerinlik') !== '0' ? new BetweenDepthClient() : null;
+    // Camera: the newest depth map is carried to every new picture while that picture waits.
+    const carrier = camera && new CarryDepthClient();
+    const pictureReader = (between || carrier) && new PictureReader();
     let picturesAhead: { time: number; image: ImageData; mask: PersonMask | null }[] = [];
     let aheadEpoch = 0;
     let depthAhead: { d: LiveDepthResult; mask: PersonMask | null } | null = null;
+    const prepareSurface = async (frame: LiveDepthResult, mask: PersonMask | null, first = !frame.interpolated) => {
+      const epoch = aheadEpoch;
+      const input = engineRef.current!.videoSurfaceInput(frame.data, frame.width, frame.height, mask, !!frame.colorFrame, frame.flowConfidence, facesAhead.get(frame)!.relief);
+      let spare: number | undefined;
+      const prepared = input && await surfaces?.prepare(input, () => {
+        const state = surfaceState ?? engineRef.current!.videoSurfaceState;
+        spare = state.window?.spare;
+        return state;
+      });
+      if (!prepared || iptal || epoch !== aheadEpoch) return;
+      // How long the window has been too large is counted in depth frames.
+      const { window } = prepared.surface.state;
+      surfaceState = !first && window ? { ...prepared.surface.state, window: { ...window, spare } } : prepared.surface.state;
+      surfacesAhead.set(frame, prepared);
+    };
+    type CameraPicture = { time: number; image: ImageData; mask: PersonMask | null; takenAt: number };
+    let carryKeys: { d: LiveDepthResult; mask: PersonMask | null }[] = [], carrySent: LiveDepthResult | null = null;
+    let carryNext: CameraPicture | null = null, carryBusy = false, carriedAt = -Infinity;
+    /** Pictures get a relief of their own right now; the camera waits for it. */
+    const carrying = () => performance.now() - carriedAt < CARRY_HELD_MS;
+    if (camera) camera.waits = carrying;
+    const carry = async (picture: CameraPicture | null) => {
+      if (picture) carryNext = picture; // one is kept; an older one is worthless
+      if (!camera || !carrier || carryBusy || !carryNext) return;
+      const { time, image, mask, takenAt } = carryNext, epoch = aheadEpoch;
+      // A quick depth network can be done before the mask of the same picture is.
+      const key = carryKeys.filter(k => k.d.mediaTime <= time + 1e-3).at(-1) ?? null, first = !!key && key.d !== carrySent;
+      carryNext = null;
+      carryBusy = true;
+      if (key) carrySent = key.d;
+      const data = await carrier.run(() => ({ scene: epoch, picture: { time, image, mask }, key: first ? { time: key.d.mediaTime,
+        image: key.d.colorFrame!, mask: key.mask, depth: { data: key.d.data, width: key.d.width, height: key.d.height } } : null }));
+      if (data && key && !iptal && epoch === aheadEpoch) {
+        const frame: LiveDepthResult = { ...key.d, data, mediaTime: time, modelMediaTime: key.d.mediaTime, colorFrame: image, flowMask: mask ?? undefined, interpolated: true, ahead: true };
+        facesAhead.set(frame, faceAt(time, frame));
+        await prepareSurface(frame, mask, first);
+        if (!iptal && epoch === aheadEpoch && surfacesAhead.has(frame)) {
+          depthsAhead.put(time, frame);
+          carriedAt = performance.now();
+          camera.latency(carriedAt - takenAt);
+        }
+      }
+      carryBusy = false;
+      if (!iptal) void carry(null);
+    };
     const faceAt = (time: number, d: LiveDepthResult) => {
-      const near = videoYuz?.yakin(time);
+      const near = videoYuz?.yakin(time, d.colorFrame);
       return near === undefined ? { relief: videoYuz?.al(d.colorFrame) ?? null, result: videoYuz?.sonuc(d.colorFrame) } : { relief: near, result: near };
     };
     const applyDepth = (d: LiveDepthResult, fromCache = false) => {
-      if (iptal || !isCurrent() || videoRef.current !== video) return;
+      if (iptal || !isCurrent() || videoRef.current !== video || klipteRef.current) return;
       // Duraklatılmış karede canlı 378 sonucu hazır kareyi bilerek geçer (aynı medya zamanı).
       if (!fromCache && !video.paused && preparedVideoUsableRef.current && preparedFrameTimeRef.current >= d.mediaTime) return;
       // Referans yol gibi kurulu maske her karede (kaydırma koluyla izlenerek) kullanılır.
@@ -1399,6 +1459,64 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       if (!fastActive || video.paused) captureMask();
     };
     videoMaskRequestRef.current = captureMaskUnlessDeferred;
+    klipKaresiRef.current = () => {
+      // Decided once: a track that finishes halfway must not change the look inside the clip.
+      const hazir = videoPreparingRef.current || maskPreparingRef.current ? null : preparedVideoRef.current;
+      let hizli: boolean | null = fastModel ? null : false;
+      let maske: PersonMask | null = null;
+      const kucult = (resim: HTMLCanvasElement, uzun?: number) => {
+        const c = document.createElement('canvas'), { w, h } = liveGrabSize(resim.width, resim.height, uzun);
+        c.width = w; c.height = h;
+        const ctx = c.getContext('2d', { willReadFrequently: true })!;
+        ctx.drawImage(resim, 0, 0, w, h);
+        return ctx;
+      };
+      const oran = (m: PersonMask | null) => m ? m.data.reduce((n, v) => n + (v >= 0.5 ? 1 : 0), 0) / m.data.length : 0;
+      const motor = () => {
+        if (iptal || !isCurrent() || !engineRef.current) throw new Error('kaynak değişti, klip bırakıldı');
+        return engineRef.current;
+      };
+      const yer: KlipVideosu['yer'] = async (resim) => {
+        motor();
+        const kucuk = kucult(resim), kare = kucuk.getImageData(0, 0, kucuk.canvas.width, kucuk.canvas.height);
+        const rolyef = await videoYuz?.bul(kare, YUZ_GUCU, yuzOtomatik);
+        const yuz = (rolyef ? yuzler(rolyef) : []).flatMap((y) => yatayOrtanca(y.agirlik, kare.width, kare.height) ?? []);
+        const govde = yuz.length || !fastModel ? null
+          : await loadPersonMaskWorker(fastModel).then((isci) => isci.segment(kare)).catch(() => null);
+        return { yuz, govde: govde && (yatayOrtanca(govde.data, govde.width, govde.height)?.x ?? null) };
+      };
+      const kare: KlipVideosu['kare'] = async (resim, an) => {
+        const ayir = segmentRef.current;
+        const kayit = hazir?.hasFrame(an) && (!ayir || hazir.hasMask(an)) ? await hazir.frameAt(an, ayir) : null;
+        let derinlik: { data: Float32Array; width: number; height: number } | null = kayit, yuz: YuzRolyefi | null = null, kucukKare: ImageData | undefined;
+        if (kayit) maske = kayit.mask ? { data: kayit.mask, width: kayit.width, height: kayit.height } : null;
+        else {
+          if (!await liveDepthKullanilabilir()) throw new Error('bu tarayıcıda WebGPU yok; WebM kaydını kullan');
+          const kucuk = kucult(resim), kare = kucukKare = kucuk.getImageData(0, 0, kucuk.canvas.width, kucuk.canvas.height);
+          if (!ayir) maske = null;
+          else {
+            let yeni: PersonMask | null = null;
+            if (hizli !== false) {
+              yeni = await loadPersonMaskWorker(fastModel!).then((isci) => isci.segment(kare)).catch(() => null);
+              hizli ??= hizliMaskeKullan(oran(yeni), false);
+            }
+            if (!hizli) yeni = await captureLiveMask(kucult(resim, 640).canvas);
+            // Empty or full: the mask before it stays, as on screen.
+            const dolu = oran(yeni);
+            if (dolu > 0 && dolu <= 0.92) maske = yeni;
+          }
+          [derinlik, yuz] = await Promise.all([
+            estimateDepthLive(resim, { girdi: LIVE_DETAILED_INPUT, subjectMask: maske }),
+            videoYuz?.bul(kare, YUZ_GUCU, yuzOtomatik) ?? null,
+          ]);
+        }
+        const engine = motor();
+        engine.setYuzRolyefi(yuz);
+        engine.setDepth(derinlik!.data, derinlik!.width, derinlik!.height, maske?.data, maske?.width, maske?.height, kucukKare);
+        engine.clearVideoFrameColor(); // colour from the full picture, not from its small copy
+      };
+      return { kare, yer };
+    };
     const releaseIsNet = () => {
       if (fastSettled) return;
       fastSettled = true;
@@ -1434,6 +1552,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       iptal = true;
       clearTimeout(budgetTimer);
       budgetStop.abort();
+      stopLookahead();
     };
     void liveDepthKullanilabilir().then((varMi) => {
       // A stale start must not install a driver: its stop function would
@@ -1441,6 +1560,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       if (iptal || !isCurrent()) return;
       if (!varMi) {
         releaseIsNet();
+        stopLookahead();
         setLiveStats(previous => ({ ...previous, path: 'fallback' }));
         liveDepthStopRef.current = null;
         say('canlı derinlik: WebGPU yok; parlaklık vekiliyle devam');
@@ -1527,11 +1647,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           || segmentKapaliRef.current || (fastSettled && !fastActive) || performance.now() - lastDisplayRequest < 90) return null;
         const { w, h } = liveGrabSize(video.videoWidth, video.videoHeight);
         return { width: w, height: h };
-      });
+      }, () => camera?.image ?? null);
       const stopTracking = engineRef.current!.followVideoMask(video, (time, frame) => {
         // The mask of the very picture on screen (or its neighbour) needs no tracking and no readback.
         const ready = lookahead ? masksAhead.near(MASK_NEIGHBOUR, MASK_BRIDGE) : null;
-        if (!ready) { trackMask(time, frame); return; }
+        if (!ready) { if (camera?.image) trackMask(camera.time, camera.time); else trackMask(time, frame); return; }
         const used = engineRef.current?.setVideoLiveMask(ready);
         if (used && maskOverlayOnRef.current && appliedVideoMaskRef.current?.data !== ready.data) {
           overlayTime = video.currentTime;
@@ -1549,10 +1669,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         let picture: ReturnType<PictureReader['read']>;
         try { picture = pictureReader.read(copy, w, h); } catch { return; } // no picture to take right now
         if (!picture) return;
-        const { time } = picture;
+        const { time } = picture, takenAt = performance.now();
         void picture.image.then(image => {
           if (!image || iptal || epoch !== aheadEpoch) return;
-          picturesAhead = [...picturesAhead.slice(-63), { time, image, mask: null }];
+          if (camera) void carry({ time, image, mask: null, takenAt });
+          else picturesAhead = [...picturesAhead.slice(-63), { time, image, mask: null }];
           videoYuz?.iste(image, YUZ_GUCU, yuzOtomatik, time);
         });
       };
@@ -1567,6 +1688,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         let job: ReturnType<PersonMaskWorker['stream']>;
         try { job = worker.stream(copy, w, h); } catch { return; } // no picture to take right now
         if (!job) return;
+        const takenAt = performance.now();
         streamJobs = [...streamJobs.slice(-7), job];
         job.mask.then(mask => {
           if (!mask || iptal || epoch !== fastEpoch || worker !== fastWorker || !segmentRef.current) return;
@@ -1577,13 +1699,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           if (!person && !(foreground && fastActive && personNear())) return;
           masksAhead.put(job.time, { ...mask, mediaTime: job.time });
           const { image, ...own } = mask;
-          picturesAhead = [...picturesAhead.slice(-63), { time: job.time, image, mask: own }];
+          if (camera) void carry({ time: job.time, image, mask: own, takenAt });
+          else picturesAhead = [...picturesAhead.slice(-63), { time: job.time, image, mask: own }];
           videoYuz?.iste(mask.image, YUZ_GUCU, yuzOtomatik, job.time);
           if (person) personSeen();
         }, err => { if (!iptal && worker === fastWorker) stopFastMask(err); });
       };
       if (lookahead) onNextPicture(lookahead.copy, streamMask);
-      lookahead?.whenVerified(() => { if (!iptal) engineRef.current!.followPicture(time => lookahead.picture(time)); });
+      lookahead?.whenVerified(() => { if (!iptal) engineRef.current!.followPicture(time => lookahead.picture(time), camera ? () => camera.next() : undefined); });
       lookahead?.onFrame(() => {
         if (iptal || video.paused) return;
         const due = depthsAhead.take(lastDepth?.mediaTime ?? null);
@@ -1664,7 +1787,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         // stays. Shown without a mask, the whole scene lit up for half a second and went dark again.
         const maskGap = segmentRef.current && maskLost && !video.paused && personNear()
           && !!videoMask && videoMask.colorFrame !== d.colorFrame;
-        if (!awaitingMask && !maskGap && shouldPresentLiveDepth(d.mediaTime, lastDepth?.mediaTime ?? -Infinity)) {
+        // Shown by its pictures; its own one has passed.
+        if (carrying()) { statsFrames++; totalFrames++; }
+        else if (!awaitingMask && !maskGap && shouldPresentLiveDepth(d.mediaTime, lastDepth?.mediaTime ?? -Infinity)) {
           lastDepth = d;
           applyDepth(d);
         }
@@ -1689,25 +1814,16 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       const stopDriver = startLiveDepth(
         video,
         (d) => {
-          if (!d.ahead || !lookahead) { presentDepth(d); return; }
+          if (!d.ahead || !lookahead) {
+            const mask = segmentRef.current ? fastFor(d.colorFrame)?.mask ?? null : null;
+            if (camera?.running && d.colorFrame && (mask || !segmentRef.current)) carryKeys = [...carryKeys.slice(-3), { d, mask }];
+            presentDepth(d);
+            return;
+          }
           const arrivedAt = performance.now();
           facesAhead.set(d, faceAt(d.mediaTime, d));
           depthsAhead.put(d.mediaTime, d); // due before its surface is ready: Engine computes it then
           const epoch = aheadEpoch;
-          const prepare = async (frame: LiveDepthResult, mask: PersonMask | null) => {
-            const input = engineRef.current!.videoSurfaceInput(frame.data, frame.width, frame.height, mask, !!frame.colorFrame, frame.flowConfidence, facesAhead.get(frame)!.relief);
-            let spare: number | undefined;
-            const prepared = input && await surfaces?.prepare(input, () => {
-              const state = surfaceState ?? engineRef.current!.videoSurfaceState;
-              spare = state.window?.spare;
-              return state;
-            });
-            if (!prepared || iptal || epoch !== aheadEpoch) return;
-            // How long the window has been too large is counted in depth frames.
-            const { window } = prepared.surface.state;
-            surfaceState = frame.interpolated && window ? { ...prepared.surface.state, window: { ...window, spare } } : prepared.surface.state;
-            surfacesAhead.set(frame, prepared);
-          };
           // The mask of this very picture comes from its own Worker and may be a moment behind.
           void Promise.resolve(fastPending.get(d.colorFrame!)).then(async () => {
             if (iptal || epoch !== aheadEpoch) return;
@@ -1729,13 +1845,13 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
                 const frame: LiveDepthResult = { ...d, data, mediaTime: time, modelMediaTime: d.mediaTime, colorFrame: image, flowMask: own ?? undefined, interpolated: true };
                 facesAhead.set(frame, faceAt(time, frame));
                 // Shown only with its surface ready: computed in the page it would cost more smoothness than it adds.
-                void prepare(frame, own).then(() => {
+                void prepareSurface(frame, own).then(() => {
                   if (iptal || epoch !== aheadEpoch || !surfacesAhead.has(frame)) return;
                   if (lookahead.ahead(time) < 0) videoStats.interpolatedLate++; else depthsAhead.put(time, frame);
                 });
               });
             }
-            await prepare(d, mask);
+            await prepareSurface(d, mask);
             // The first picture after the depth frame before this one has waited for all of it.
             if (!iptal) lookahead.latency(d.inferenceMs + performance.now() - arrivedAt + (pictures.length ? gap * 1000 : 0));
           });
@@ -1747,8 +1863,10 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           filter: depthFilter.run,
           overlap: label === 'video',
           capture: lookahead ? () => lookahead.source() : undefined,
+          exactPicture: () => !!camera?.running,
           girdiAl: () => canliGirdiBoyutu(liveQualityRef.current, video.paused),
           shouldInfer: () => {
+            if (klipteRef.current) return false;
             // A paused frame respects the selected quality, as in the reference build.
             if (video.paused) return true;
             const prepared = preparedVideoRef.current;
@@ -1789,6 +1907,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             surfaceState = null;
             aheadEpoch++;
             depthAhead = null;
+            carryKeys = [];
+            carrySent = carryNext = null;
+            carriedAt = -Infinity;
             picturesAhead = [];
             videoYuz?.sifirla();
             // Flaş/hızlı pan kesme sanılabilir; maske yeniden yakalama (saniyelerce
@@ -2026,6 +2147,27 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
     }
   }
 
+  /** Offline clip (mp4Cek.ts) of the uploaded video: the page's video stands still and hands its frames over. */
+  function klipVideosuAc(): KlipVideosu | null {
+    const video = videoRef.current;
+    if (!videoDosya || !video) return null;
+    if (!klipKaresiRef.current) throw new Error('video henüz hazır değil');
+    const oynuyordu = !video.paused, dur = () => video.pause();
+    video.pause();
+    video.addEventListener('play', dur);
+    klipteRef.current = true;
+    return {
+      dosya: videoDosya, an: video.currentTime, ...klipKaresiRef.current(),
+      bitir: () => {
+        klipteRef.current = false;
+        video.removeEventListener('play', dur);
+        if (videoRef.current !== video) return;
+        videoDepthRefreshRef.current?.();
+        if (oynuyordu) void video.play().catch(() => {});
+      },
+    };
+  }
+
   /** Player and handle are released together; live depth takes over (Cancel, failure). */
   function stopPreparedVideo() {
     videoPreparingRef.current = false;
@@ -2079,7 +2221,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       const d = await estimateDepth(lastPhotoRef.current, {
         ...FOTO_KALITE,
         ...(lastPhotoCameraRef.current ? { photoCamera: lastPhotoCameraRef.current } : {}),
-        subjectMask: { data: seg.mask, width: seg.width, height: seg.height },
+        subjectMask: { data: seg.mask, width: seg.width, height: seg.height, confidence: seg.confidence },
       });
       lastDepthRef.current = { data: d.data, width: d.width, height: d.height };
       engineRef.current!.setSahneDerinligi(d.sahneDerinligi ?? null);
@@ -3215,7 +3357,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
           ciktiGucu={kendiKaynagiVar ? 'tam' : 'sakin'}
           cikti={
             <>
-              <ExportBar engine={engine} say={say} preparing={busy || photoPreview} />
+              <ExportBar engine={engine} say={say} preparing={busy || photoPreview} video={!!videoDosya} kamera={cameraOn} klipVideosu={klipVideosuAc} />
               {/* AR/VR önizleme ÇIKTI bloğunda: sahneyi başka bir yere
                   taşıyan işlemler burada toplanır (PNG · WebM · PLY · AR). */}
               <ArDugmesi engine={engine} sahneVar={!egitimDosya} say={say} />

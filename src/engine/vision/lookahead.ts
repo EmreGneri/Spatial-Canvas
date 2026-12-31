@@ -17,7 +17,7 @@ export function lookaheadSupported(video: HTMLVideoElement, search = globalThis.
  * phone clip there. The mask and the drawn picture rely on it, so the copy is used only after one
  * small comparison agreed.
  */
-function framesMatchVideo(video: HTMLVideoElement): boolean {
+export function framesMatchVideo(video: HTMLVideoElement): boolean {
   const read = (source: CanvasImageSource) => {
     const ctx = Object.assign(document.createElement('canvas'), { width: 24, height: 24 }).getContext('2d')!;
     ctx.drawImage(source, 0, 0, 24, 24);

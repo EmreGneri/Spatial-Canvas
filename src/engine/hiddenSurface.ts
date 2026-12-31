@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { buildHiddenSurface, hiddenShell, type HiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
+import { buildHiddenSurface, hiddenShell, type HiddenLayer, type HiddenSurface, type HiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
 
 /** Splats already cover the front view. This is their lighting on a plain surface behind them. */
 const splatLike = () => new THREE.ShaderMaterial({
@@ -77,28 +77,56 @@ const pointLike = () => new THREE.ShaderMaterial({
   `,
 });
 
+/** The slow, textured estimate, made beside the page. Without a worker the quick one stays. Returns its stop. */
+export function texturedHiddenSurface(input: HiddenSurfaceInput, show: (surface: HiddenSurface) => void): () => void {
+  let worker: Worker | undefined;
+  const stop = () => worker?.terminate();
+  try {
+    worker = new Worker(new URL('./vision/hiddenSurfaceWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data }: MessageEvent<HiddenSurface | null>) => { stop(); if (data) show(data); };
+    worker.onerror = worker.onmessageerror = stop;
+    worker.postMessage(input);
+  } catch { stop(); }
+  return stop;
+}
+
 export interface HiddenMeshInput extends HiddenSurfaceInput {
   worldHeight: number; depthRange: number; aspect: number; cameraDistance: number;
 }
+
+const texture = (data: Uint8Array, width: number, height: number) => {
+  const t = new THREE.DataTexture(data, width, height);
+  t.flipY = true;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+};
 
 /**
  * The photo's background, continued behind its subject, on the same camera rays as every mode. Solid and
  * Crystal draw it with their own material, so every slider reaches it.
  */
-export function createHiddenSurface(input: HiddenMeshInput) {
-  const surface = buildHiddenSurface(input);
+export function createHiddenSurface(input: HiddenMeshInput, surface: HiddenSurface | null = buildHiddenSurface(input)) {
   if (!surface) return null;
-  const { width, height } = surface;
-  const texture = (data: Uint8Array) => {
-    const t = new THREE.DataTexture(data, width, height);
-    t.flipY = true;
-    t.minFilter = t.magFilter = THREE.LinearFilter;
-    t.needsUpdate = true;
-    return t;
+  const layers = [surface, surface.inner].filter(v => !!v).map(v => createLayer(input, v));
+  const torn = texture(surface.edges, surface.width, surface.height), mesh = new THREE.Group();
+  mesh.add(...layers.map(v => v.mesh));
+  mesh.visible = false;
+  return {
+    mesh, torn,
+    use(...args: Parameters<(typeof layers)[0]['use']>) { for (const layer of layers) layer.use(...args); },
+    dispose() {
+      mesh.removeFromParent();
+      torn.dispose();
+      for (const layer of layers) layer.dispose();
+    },
   };
-  const rgba = new Uint8Array(width * height * 4).fill(255);
-  for (let i = 0; i < width * height; i++) for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(surface.rgb[i * 3 + c] * 255);
-  const color = texture(rgba), torn = texture(surface.edges);
+}
+
+function createLayer(input: HiddenMeshInput, surface: HiddenLayer) {
+  const pixels = surface.rgbWidth * surface.rgbHeight, rgba = new Uint8Array(pixels * 4).fill(255);
+  for (let i = 0; i < pixels; i++) for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(surface.rgb[i * 3 + c] * 255);
+  const color = texture(rgba, surface.rgbWidth, surface.rgbHeight);
   color.colorSpace = THREE.SRGBColorSpace;
   const shell = hiddenShell(surface, input.worldHeight, input.depthRange, input.aspect, input.cameraDistance);
   const geometry = new THREE.BufferGeometry();
@@ -112,7 +140,6 @@ export function createHiddenSurface(input: HiddenMeshInput) {
   const splats = splatLike(), points = pointLike();
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry, splats);
   mesh.frustumCulled = false;
-  mesh.visible = false;
   // The shell material is shared with the photo mesh: lend it this colour for one draw only.
   let photo: unknown, reveal = 0, detail = 0;
   const swap = (material: THREE.Material, image: unknown, weight: number, photoDetail: number) => {
@@ -130,7 +157,7 @@ export function createHiddenSurface(input: HiddenMeshInput) {
   };
   mesh.onAfterRender = (_r, _s, _c, _g, material) => { if (material !== splats && material !== points) swap(material, photo, reveal, detail); };
   return {
-    mesh, torn,
+    mesh,
     use(mode: 'shell' | 'splat' | 'points' | 'disk', photo: THREE.ShaderMaterial) {
       const plain = mode === 'splat' || mode === 'disk';
       mesh.renderOrder = mode === 'points' ? 0.5 : -1;
@@ -145,8 +172,7 @@ export function createHiddenSurface(input: HiddenMeshInput) {
       u.uHiddenAspect ??= { value: input.aspect };
     },
     dispose() {
-      mesh.removeFromParent();
-      geometry.dispose(); splats.dispose(); points.dispose(); color.dispose(); torn.dispose();
+      geometry.dispose(); splats.dispose(); points.dispose(); color.dispose();
     },
   };
 }

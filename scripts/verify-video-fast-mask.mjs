@@ -157,7 +157,7 @@ assert.equal((body.match(/personSeen\(\);/g) ?? []).length, 3, 'display, look-ah
 assert.match(body, /const isPerson = \(coverage: number\) => hizliMaskeKullan\(coverage, fastActive \|\| \(segmentRef\.current && personAt > -Infinity\)\);/);
 assert.match(body, /const personNear = \(\) => performance\.now\(\) - personAt < HIZLI_MASKE_TUTMA_MS;/);
 assert.match(body, /fastActive = person \|\| \(fastActive && personNear\(\)\);/);
-assert.equal((body.match(/hizliMaskeKullan\(/g) ?? []).length, 1, 'one rule for every fast mask');
+assert.equal((body.match(/hizliMaskeKullan\(/g) ?? []).length, 2, 'one rule for every live fast mask, one first look for a clip');
 assert.match(body, /if \(reason !== 'loop'\) personAt = -Infinity;/, 'a new scene opens at 8 % again');
 // A source change drops the budget's timer and listeners, on both stop functions.
 assert.equal((app.match(/clearTimeout\(budgetTimer\);\s*budgetStop\.abort\(\);/g) ?? []).length, 2, 'budget cleaned up on stop');

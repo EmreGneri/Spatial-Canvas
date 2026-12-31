@@ -80,9 +80,18 @@ export function readPicture(frame: VideoFrame, width: number, height: number): I
   return scratch.getImageData(0, 0, width, height);
 }
 
+/** From the stamps of a camera, which may count from any moment, to its element's clock (microseconds). */
+const cameraOffsets = new WeakMap<HTMLVideoElement, number>();
+
 /** The picture on screen; the caller closes it. Throws while there is none, like `new VideoFrame(video)`. */
 export function takePicture(video: HTMLVideoElement): VideoFrame {
-  if (clock !== 'seconds') return new VideoFrame(video);
+  if (clock !== 'seconds') {
+    const frame = new VideoFrame(video);
+    if (!video.srcObject) return frame;
+    let offset = cameraOffsets.get(video);
+    if (offset === undefined) cameraOffsets.set(video, offset = Math.round(video.currentTime * 1e6) - frame.timestamp);
+    try { return new VideoFrame(frame, { timestamp: frame.timestamp + offset }); } finally { frame.close(); }
+  }
   // Tenths of a ms: a picture keeps one label whichever callback it was counted from.
   return new VideoFrame(video, { timestamp: Math.round(countedTime(video) * 1e4) * 100 });
 }

@@ -3,6 +3,79 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2026-12-31 — Kamera: kabartma ve kenar hızlı ele yetişir
+
+Aşağıdaki sayılar çevrimdışıdır (Node, V2-small, gerçek videolar kamera gibi beslendi). Emre uygulamada gözle baktı:
+gayet iyi (kamera ve yüklenen video için ayrı sonuç yok). Tarayıcıda hız ölçülmedi.
+
+- **Sebep:** kamerada gelecek kare yoktur. Resim hemen gösterilirken derinliği 0,3-0,9 sn önceki resme aitti; hızlı el
+  kabartmasından ve kenarından dışarı taşıyordu.
+- **Taşıma** (`carryDepth.ts`, ayrı iş parçacığı, modelsiz): son derinlik haritası, küçük resimlerin birbirine göre
+  hareketi izlenerek yeni resme taşınır; kişi o resmin kendi maskesinde biter.
+- **Bekletme** (`cameraDelay.ts`): resim, maskesi ve kabartması hazır olana kadar bekler: cihazın hızına göre 0,05-0,16 sn.
+  Hazırlanan bir şey yoksa (model yüklenirken, kişi olmayan nesnede) beklemez. `?kameraGecikme=0` eski yolu açar.
+- Hareketli yerlerde ortalama derinlik hatası, derinlik aralığının yüzdesi (0,33 sn'de bir harita, nesne ayırma açık):
+  işaret dili 28 yerine 10, hızlı kollar 21 yerine 7, sahne dansı 26 yerine 11. Nesne ayırma kapalıyken 18, 10 ve 16.
+- **Yüz** (`videoYuz.ts`): yüz kabartması artık okunduğu resimden gösterilen resme yüzle birlikte kaydırılır; yüklenen
+  videoda da geçerlidir. Ağzın açılıp kapanması kayma değildir: yüz ağı saniyede yaklaşık 9 kez bakar, o hızda kalır.
+- Sınırlar: kameraya doğru uzanan elde kazanç yok (25 yerine 23), çünkü el yer değiştirmez, yaklaşır; yeni derinlik
+  haritası beklenir. Kamera görüntüsü gerçek harekete göre o kadar geç görünür.
+- Kontrol: `scripts/verify-camera-delay.mjs` (yeni, `npm run verify` içinde). Kopyası depo dışında geçti; `npm run verify`
+  bütün olarak çalıştırılmadı. Önceki işlerden eskimiş üç denetim metni güncellendi (açılış, canlı kalite, hızlı maske).
+
+## 2026-12-31 — Fotoğraf: kişinin arkası, saç ve kenar
+
+Sebep ve sonuç, lisanslı 10 fotoğrafta çevrimdışı bir CPU çizimiyle ±14° yandan görüldü (V2-small + BiRefNet; parça ve
+özne ayrıntısı, DAViD ve gerçek gölgelendiriciler yok, yani yaklaşık). Emre uygulamada gözle baktı: iyi. Hız ölçülmedi.
+
+- **Sebep:** `buildHiddenSurface` yalnız düz arka planı sürdürüyordu; perde, raf, yazılı duvar önünde kişinin arkası açık
+  kalıyor, orayı esneyen çizgiler dolduruyordu. Kenarda derinlik 3-4 pikselde yavaş düştüğü için saç uçları ve
+  parmaklar kişi ile arka plan arasında asılı kalıyordu.
+- **Arka dolgu** (`textureFill.ts`, modelsiz): boşluk fotoğrafın kendi parçalarıyla kabadan inceye doldurulur; düz arka
+  planda eski yumuşak dolgu kalır. Aynı fotoğraf hep aynı sonucu verir. Ayrı iş parçacığında çalışır
+  (`hiddenSurfaceWorker.ts`); bu bilgisayarda Node'da 0,7-2,8 sn sürdü. O sırada eski hızlı dolgu görünür, sonra yenisi
+  yerine geçer. Fotoğraf değişince iş durdurulur. İşçi açılamazsa hızlı dolgu kalır.
+- Arka plandaki nesnelerin (bank, lamba) arkası da doldurulur. Kişinin kendi parçasının (el, çene) arkasında artık duvar
+  değil kişinin devamı görünür: `HiddenSurface.inner`.
+- **Kenar** (`settleContour`): kenardaki bulanık derinlik pikselleri modelin genişletilmemiş maskesine göre ya kişiye ya
+  arka plana verilir. Yalnız nesne ayırma kapalıyken çizilen `sahneDerinligi` değişir; önden görünüm aynı ışınlarda kalır.
+- Kenar yırtma payı 10 pikselden 4 piksele indi ve yalnız dış çizgide çalışır: uzanan kol artık bilekten kopmuyor.
+- **Sözleşme:** `HiddenSurface.rgb` artık `rgbWidth × rgbHeight`; `estimateDepth` maskesi isteğe bağlı `confidence` alır,
+  yoksa (embed) kenar adımı atlanır. Video ve kamera yolları değişmez.
+- Sınırlar: arkadaki yazı ya da tek nesne gerçeği gibi tamamlanamaz, yalnız çevredeki doku sürer. Derinlik modelinin
+  yanlış gördüğü yer (öne uzanan elin parmakları gibi) düzelmez. Immersity ile yan yana karşılaştırma yapılmadı.
+- Kontrol: `scripts/verify-hidden-surface.mjs` genişletildi; kopyası depo dışında geçti, `npm run verify` çalıştırılmadı.
+
+## 2026-12-31 — Kare kare MP4 klip ve hazır kamera hareketleri
+
+Emre yüklenen videoyla 9:16 klip indirip gözle baktı: iyi. Fotoğraf klibi, 16:9 ve öbür kamera hareketleri için ayrı
+sonuç yok; çekim süresi ölçülmedi.
+
+- **MP4** (`mp4Cek.ts`): fotoğraf ve yüklenen video 1080p, 16:9 ya da 9:16, 30 kare/sn klip olur. Ekran kaydı değildir:
+  canlı döngü durur, her kare tek tek çizilip kodlanır. Videoda her resmin derinliği, maskesi ve yüzü çizilmeden önce
+  hesaplanır (hazır derinlik varsa o kullanılır). Tarayıcı H.264 yazamıyorsa dosya WebM çıkar ve bu yazılır.
+  Resmin yüksekliği kareyi doldurur: 9:16'da yatay resmin yanları kesilir, 16:9'da dikey resmin yanları siyah kalır.
+- **Kadraj takibi** (`klipKadraj.ts`): yanlar kesilecekse kadraj kişiyi izler. Çekimden önce videonun küçük kopyası bir kez
+  okunur, saniyede 10 kez yüz (yoksa kişi maskesi) aranır, yol yumuşatılır; çekim değişince yeni kişiye atlar. Yeni
+  model yoktur. Kamera yerinde kalır, yalnız mercek kayar, kabartma değişmez. Fotoğrafta kadraj öznenin ortasına kurulur.
+  Kesme bulma ve yol, bir sahne videosunda elle işaretlenen yüz yerleriyle de bakıldı.
+  Sınır: birkaç kişi varsa en büyük yüz izlenir; kişiler birbirinin önünden geçerse kadraj ötekine kayabilir.
+- **Kamera hareketi** (`cameraMove.ts`, `Engine.setCameraMove`): sağa sola, hafif sallanır, yaklaşır, sabit. Şu anki açıdan
+  başlar, aynı yerde ve aynı hızla biter. Seçilince ekranda bir tur oynar ve durur; klipte tur 5 saniyedir, uzun klipte
+  tekrarlanır. Açılışta "sağa sola" seçilidir: ilk denemede kamera sabitti ve klip düz video gibi göründü. Kamera sabit
+  seçilip "canlı fotoğraf" açıksa klip hafif sallanır.
+- **Dosya boyutu:** hedef 16 Mbit/sn. Önceki ayar sabit kaliteydi, noktalı görünümde 5 saniye 36 MB tuttu. 3DGS klibi de
+  aynı ayarı kullanır.
+- Videoda `video ileri-geri`: görüntünün yarısı ileri, yarısı geri oynar, klip kendine bağlanır.
+- **Sözleşme:** `Engine.startClip(w, h, move)` klip bitene kadar canlı döngüyü ve `resize`ı durdurur; kaynak değişirse
+  `draw` hata verir. Çizim sonrası kancalar (tracker, WebM kaydı) klip karelerinde çalışmaz.
+- **Düzeltme:** `renderAtSize` (1080p/2K PNG) videoda noktaları büyütmüyordu; ekrandan büyük çıktıda noktalar küçük
+  kalıyordu. Ölçek artık `renderScale`; fotoğrafın çıktısı değişmez.
+- `klipRender.ts`: boyut, kodlayıcı seçimi ve dosya yazımı `klipKodla.ts`e taşındı; dışarı verdiği adlar aynı.
+- Sınırlar: MP4'te ses yok. Canlı kamera kare kare çekilemez, WebM kalır. İleri-geri seçilmeyen video klibi başa sert
+  döner. Zamana bağlı titreme efektleri (neon, grain) dikişte tam kapanmaz. Hazır derinliği olmayan videoda WebGPU gerekir.
+- Kontrol: `scripts/verify-mp4-klip.mjs`; kopyası depo dışında geçti, `npm run verify` çalıştırılmadı.
+
 ## 2026-12-31 — Efektler düğmesi göz önünde (tarayıcıda denenmedi)
 
 - `efektler` düğmesi `ileri araçlar` kapısından sağ üstteki gruba taşındı (nesne ayırma ve tracker'ın yanı); raf hemen

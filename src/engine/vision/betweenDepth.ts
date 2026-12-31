@@ -18,7 +18,9 @@ export interface BetweenInput { from: BetweenKey; to: BetweenKey; fromTime: numb
 
 /** Longest side of the grid the motion is followed on. */
 const MOTION_EDGE = 192;
-const LEVELS = 4, CELL = 4, REACH = 4;
+const LEVELS = 4, REACH = 4;
+/** Side of a matched block on that grid. */
+export const CELL = 4;
 
 /** Brightness of a picture on the motion grid. */
 export function motionLuma(image: { data: Uint8ClampedArray; width: number; height: number }): Plane {
@@ -38,7 +40,7 @@ function half({ data, width, height }: Plane): Plane {
   return { data: out, width: w, height: h };
 }
 
-const pyramid = (luma: Plane): Plane[] => {
+export const pyramid = (luma: Plane): Plane[] => {
   const levels = [luma];
   while (levels.length < LEVELS) levels.push(half(levels[levels.length - 1]));
   return levels;
@@ -62,13 +64,13 @@ function median(a: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-interface Motion { u: Float32Array; v: Float32Array }
+export interface Motion { u: Float32Array; v: Float32Array }
 
 /**
  * Where each point of `a` is in `b`, in grid pixels: blocks matched from coarse to fine. `near` (grid of
  * `a[0]`) limits it to the subject; everything else stays where it is.
  */
-function follow(a: Plane[], b: Plane[], near: Float32Array | null): Motion {
+export function follow(a: Plane[], b: Plane[], near: Float32Array | null): Motion {
   let u: Float32Array = new Float32Array(0), v = u, cw = 0, ch = 0;
   for (let level = LEVELS - 1; level >= 0; level--) {
     const { data: A, width: w, height: h } = a[level], B = b[level].data, W = a[0].width;
@@ -107,7 +109,7 @@ function follow(a: Plane[], b: Plane[], near: Float32Array | null): Motion {
 }
 
 /** `step`, then `rest`: displacement from a picture to the far one through its neighbour. */
-function chain(step: Motion, rest: Motion | null, width: number, height: number, near: Float32Array | null): Motion {
+export function chain(step: Motion, rest: Motion | null, width: number, height: number, near: Float32Array | null): Motion {
   if (!rest) return step;
   const u = new Float32Array(width * height), v = new Float32Array(width * height);
   for (let y = 0, i = 0; y < height; y++) for (let x = 0; x < width; x++, i++) {
@@ -122,7 +124,7 @@ function chain(step: Motion, rest: Motion | null, width: number, height: number,
 }
 
 /** Points marked 2 take the value of the nearest point marked 1. */
-function spread(out: Float32Array, known: Uint8Array, width: number) {
+export function spread(out: Float32Array, known: Uint8Array, width: number) {
   let edge: number[] = [];
   for (let i = 0; i < out.length; i++) if (known[i] === 1 && (known[i - 1] === 2 || known[i + 1] === 2 || known[i - width] === 2 || known[i + width] === 2)) edge.push(i);
   while (edge.length) {
@@ -136,7 +138,7 @@ function spread(out: Float32Array, known: Uint8Array, width: number) {
 }
 
 /** Points within `reach` of the subject. */
-function around(mask: Plane, width: number, height: number, reach: number): Float32Array {
+export function around(mask: Plane, width: number, height: number, reach: number): Float32Array {
   const m = resampleBilinear(mask.data, mask.width, mask.height, width, height), row = new Float32Array(m.length), out = new Float32Array(m.length);
   for (let y = 0; y < height; y++) for (let x = 0, last = -Infinity; x < width + reach; x++) {
     if (x < width && m[y * width + x] >= 0.2) last = x;

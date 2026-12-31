@@ -1,6 +1,7 @@
 // The background continued behind a photo's subject: what is covered, how deep, which colour, and what is torn.
 import assert from 'node:assert/strict';
-import { buildHiddenSurface, hiddenShell } from '../src/engine/reconstruction/hiddenSurface.ts';
+import { settleContour } from '../src/engine/reconstruction/derinlikDetay.ts';
+import { buildHiddenSurface, hiddenShell, hiddenSurfaceInput } from '../src/engine/reconstruction/hiddenSurface.ts';
 
 const w = 200, h = 160;
 /** A wall that recedes to the right (blue to green), with a red subject in front that touches the lower border. */
@@ -61,4 +62,45 @@ const busy = scene();
 for (let i = 0; i < w * h; i++) if (busy.input.rgb[i * 3] < 0.5) busy.input.rgb.fill(((i * 7919) % 13) / 12, i * 3, i * 3 + 3);
 const detailed = buildHiddenSurface({ ...busy.input, mask: busy.mask });
 assert.ok(!detailed || detailed.covered.every(v => v === 0) && detailed.edges.every((v, i) => i % 4 !== 1 || v === 0));
+
+// The textured estimate continues a pattern: stripes behind the subject keep their contrast and their phase.
+const striped = scene();
+const stripe = x => Math.floor(x / 5) % 2 ? 0.8 : 0.2;
+for (let i = 0; i < w * h; i++) if (!striped.mask[i]) striped.input.rgb.fill(stripe(i % w), i * 3, i * 3 + 3);
+const pattern = buildHiddenSurface(hiddenSurfaceInput({ ...striped.input, mask: striped.mask }), undefined, true);
+assert.equal(pattern.rgb.length, pattern.rgbWidth * pattern.rgbHeight * 3);
+let wrong = 0, count = 0;
+for (let y = 50; y < 150; y += 3) for (let x = 72; x < 128; x++) {
+  const i = at(x, y), c = (y * 2 * pattern.rgbWidth + x * 2) * 3;
+  assert.equal(pattern.covered[i], 1, 'a textured background is covered');
+  assert.ok(pattern.rgb[c] - pattern.rgb[c + 1] < 0.1, 'no subject colour leaks into the pattern');
+  if (Math.abs(pattern.rgb[c] - stripe(x)) > 0.3) wrong++;
+  count++;
+}
+assert.ok(wrong < count * 0.25, `the stripes go on behind the subject (${wrong} of ${count} off)`);
+assert.equal(pattern.inner, null, 'a flat subject has no nearer part');
+
+// A hand in front of the body uncovers the body, not the wall.
+const hand = scene();
+for (let y = 70; y < 120; y++) for (let x = 85; x < 115; x++) {
+  hand.input.depth[at(x, y)] = 1;
+  hand.input.rgb.set([0, 0, 0], at(x, y) * 3);
+}
+const parts = buildHiddenSurface(hiddenSurfaceInput({ ...hand.input, mask: hand.mask }), undefined, true);
+assert.ok(parts.inner, 'the body goes on behind the hand');
+const behind = at(87, 95);
+assert.equal(parts.inner.covered[behind], 1);
+assert.ok(Math.abs(parts.inner.depth[behind] - 0.8) < 0.05 && parts.inner.rgb[behind * 3] > 0.8, 'at the depth and colour of the body');
+assert.equal(parts.inner.covered[at(72, 60)], 0, 'the outline of the body uncovers the wall');
+
+// Blurred contour pixels go to the side that the matte gives them; a long slope is left alone.
+const soft = scene({ blur: 3 });
+const settled = settleContour(soft.input.depth, soft.mask, w, h);
+for (let x = 60; x < 80; x++) {
+  const d = settled[at(x, 100)], near = soft.mask[at(x, 100)] >= 0.3;
+  assert.ok(near ? d > 0.7 : d < 0.4, `contour pixel ${x} hangs at ${d}`);
+}
+const slope = Float32Array.from({ length: w * h }, (_, i) => (i % w) / w * 4 % 1.01 * 0.9);
+const kept = settleContour(slope, new Float32Array(w * h).fill(1), w, h);
+assert.equal(kept[at(25, 50)], slope[at(25, 50)]);
 console.log('verify-hidden-surface: ok');

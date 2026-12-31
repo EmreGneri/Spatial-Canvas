@@ -30,9 +30,9 @@ import { exportWebM, tapEkle } from '../src/engine/export.ts';
 const engine = readFileSync(new URL('../src/engine/Engine.ts', import.meta.url), 'utf8');
 const bar = readFileSync(new URL('../src/ui/ExportBar.tsx', import.meta.url), 'utf8');
 
-// Döngü: tracker yuvası (setFrameTap) ve ek kancalar composer.render'dan SONRA.
+// Döngü: tracker yuvası (setFrameTap) ve ek kancalar çizimden (drawFrame) SONRA.
 {
-  const render = engine.indexOf('this.composer.render();');
+  const render = engine.indexOf('this.drawFrame(time / 1000, dt);');
   const tap = engine.indexOf('this.frameTap?.(this.renderer.domElement)');
   const ek = engine.indexOf('for (const t of this.frameTaps) t(this.renderer.domElement)');
   assert.ok(render > 0 && tap > render && ek > tap, 'iki kanca da çizimden sonra çalışmalı');

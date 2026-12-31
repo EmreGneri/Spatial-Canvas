@@ -21,18 +21,21 @@ import {
 import { createPointsCloud } from './points';
 import { computePhotoEnergy } from '../shaders/pointCloudMaterial';
 import { tapEkle } from './export.ts';
+import { cameraMove, MOVE_SECONDS, type CameraMove } from './cameraMove.ts';
 import { createVideoOcclusionMaterial, videoOcclusionMode, VIDEO_OCCLUSION_DEFAULTS, type VideoOcclusionMode, type VideoOcclusionTuning } from './videoOcclusion.ts';
 import { createRevealSurface } from './revealSurface.ts';
 import { computeVideoSurface, sameSurfaceInput, sceneRelief, type VideoSurfaceInput, type VideoSurfaceState } from './reconstruction/videoSurface.ts';
 import { videoStats } from './vision/videoStats.ts';
 import { takePicture } from './vision/videoPicture';
+import type { HeldPicture } from './vision/cameraDelay';
 import { computeVideoEnergy, linearP95 } from './vision/videoExposure';
 import type { PreparedSurface } from './vision/videoSurfaceClient.ts';
 import { createPhotoSurface } from './photoSurface.ts';
 import { createCheekSurface } from './cheekSurface.ts';
 import { splatlariIsinaOturt } from './splatGeometri.ts';
 import { drawReduced } from './drawReduced.ts';
-import { createHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
+import { createHiddenSurface, texturedHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
+import { hiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
 import { createDiskBackdrop, createDiskLook } from './diskLook.ts';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
 import { portraitCorrection } from './reconstruction/portraitAnatomy.ts';
@@ -86,6 +89,10 @@ const BACKDROP_GORUNUR = false;
 /** true: ayırma kapalıyken arka plan maskeyle kesilip bulanık doldurulur (eski davranış). */
 const BACKDROP_INPAINT = false;
 const DEFAULT_CAMERA_DISTANCE = 3.5;
+/** Picture height against the clip's frame. */
+const CLIP_FILL = 1.04;
+/** Share of the picture at each side that a clip's sliding frame leaves out: a camera move pulls it into view. */
+const CLIP_EDGE = 0.04;
 /** Longest side of the photo pixels kept for the colour grid: a separated subject still gets several per point. */
 const PHOTO_DATA_EDGE = 3072;
 /** Longest side of the photo texture on the shell; the picture is about that wide on a full screen. */
@@ -158,6 +165,12 @@ export class Engine {
   private photoGridAspect = 1;
   /** Full screen: camera distance against the starting one when it was entered; 0 = off. */
   private pictureFill = 0;
+  /** Share of the view height that the picture takes without zoom. */
+  private pictureHigh = 1;
+  /** Sprite size against the screen while drawing at another size: sprites are physical pixels. */
+  private renderScale = 1;
+  /** Offline clip (`startClip`): the live loop rests and the buffer keeps the clip's size. */
+  private clip: { stale: boolean; centre: number } | null = null;
   private photoBackdrop: THREE.Mesh | null = null;
   private photoBackdropTexture: THREE.CanvasTexture | null = null;
   private photoBackdropCanvas: HTMLCanvasElement | null = null;
@@ -217,6 +230,7 @@ export class Engine {
   /** Whole-scene photo in Points, Solid, Crystal or Splat: what its subject hides, built once per photo on first use. */
   private hiddenSurface?: ReturnType<typeof createHiddenSurface>;
   private hiddenInput?: HiddenMeshInput;
+  private stopHiddenJob?: () => void;
   private diskLook?: ReturnType<typeof createDiskLook>;
   /** Behind a separated photo's discs. undefined: not built yet, null: no usable subject. */
   private diskBackdrop?: ReturnType<typeof createDiskBackdrop>;
@@ -450,6 +464,8 @@ export class Engine {
   private swayTime = 0;
   private swayAmplitudeDeg = 4;
   private swaySpeed = 1;
+  /** Ready-made move on top of the same base pose as the sway; replaces it while set. */
+  private move: CameraMove | null = null;
   /** OrbitControls sürüklerken sway duraklar — elle kontrolle çakışmasın. */
   private userInteracting = false;
   /** View roll (radians) about the view axis: Shift+drag turns the scene in the screen plane,
@@ -574,60 +590,12 @@ export class Engine {
     this.setupMouse();
 
     this.renderer.setAnimationLoop((time) => {
-      if (this.suspended) return;
+      if (this.suspended || this.clip) return;
       // SimÃ¼lasyon kare hÄ±zÄ±ndan baÄŸÄ±msÄ±z olsun: 60 fps'te 1. Sekme arka plana
       // dÃ¼ÅŸÃ¼p dÃ¶ndÃ¼ÄŸÃ¼nde dev bir dt gelir, kÄ±rpÄ±lmazsa bulut patlar.
       const dt = this.lastFrameTime ? (time - this.lastFrameTime) / 1000 : 1 / 60;
       this.lastFrameTime = time;
-      this.simulation.uniforms.uDtScale.value = THREE.MathUtils.clamp(dt * 60, 0.5, 2);
-      // First: the geometry of this very picture is set from here, before anything reads it.
-      this.pinPicture();
-      // Mesh and splat video do not consume the particle simulation.
-      if (!this.videoTexture || this.points.visible) this.simulation.step();
-      // VideoTexture already signals new frames via requestVideoFrameCallback
-      // and implements its own fallback. Do not upload 24 Hz video at 144 Hz.
-      if (this.videoTexture && this.videoElement) {
-        // Düzlemin ölçüsü fov/en-boy/video oranına bağlı; üçü de çalışma
-        // anında değişir (pencere boyutu, yeni kaynak, metadata geç gelir).
-        // Her karede yeniden oturtmak birkaç çarpma — ayrı bir olay yolu
-        // kurmaktan ucuz ve kaçak bırakmaz.
-        if (this.flatVideoOn) this.ensureFlatMesh();
-      }
-      // Okunan konum texture'Ä± her karede deÄŸiÅŸir (ping-pong) â€” render
-      // katmanÄ±nÄ±n material'Ä±na push edilir (uPositions sÃ¶zleÅŸmesi).
-      const uPositions = (this.pointsMaterial as THREE.ShaderMaterial).uniforms?.['uPositions'];
-      if (uPositions) uPositions.value = this.simulation.positionTexture;
-      this.pushLookUniforms();
-      this.applySway(dt);
-      this.controls.update();
-      if (this.viewRoll) this.camera.rotateZ(this.viewRoll);
-      // SPLAT: alpha blend sırası CPU'da kurulur. controls.update()'ten SONRA
-      // (kamera matrisi güncel) ve composer.render()'dan ÖNCE olmalı — bir kare
-      // gecikmiş sıra, dönüş sırasında görünür popping demektir.
-      if (this.splatObject?.mesh.visible) {
-        this.camera.updateMatrixWorld();
-        this.splatObject.update(
-          this.camera,
-          this.splatSortModeName,
-          splatOpacityGate(this.splatMinOpacity, this.objectSeparation && !this.videoTexture, this.gaussianSource),
-          this.viewportPx,
-          this.splatObject.mesh.material as THREE.Material,
-        );
-      }
-      this.trackVideoFrame?.();
-      this.syncVideoOcclusion();
-      this.tickPasses(time / 1000);
-      if (this.xrSunuyor) {
-        // XR'DA POST-FX YOK — ve bu bir eksiklik değil, zincirin yapısı.
-        // EffectComposer TEK kamerayla, tam ekran quad'lar üzerinden çalışır;
-        // XR'da iki göz ve her karede güncellenen bir XR kamera dizisi var.
-        // Quad zinciri sahneyi XR pozuyla çizmez, eski kareyi iki göze birden
-        // yamar. Sahne doğrudan çizilir; kullanıcıya AR onboarding'inde
-        // "efektler kapalı" YAZILIR (sessiz sapma yok).
-        this.renderer.render(this.scene, this.camera);
-      } else {
-        this.composer.render();
-      }
+      this.drawFrame(time / 1000, dt);
       // ÇİZİM SONRASI KANCA — konumu KRİTİK. `preserveDrawingBuffer` kapalı
       // olduğu için çizim tamponu yalnızca render ile kompozit arasında
       // geçerlidir (export.ts'teki aynı kural). Kanca dışarıdan bir rAF
@@ -637,6 +605,60 @@ export class Engine {
       this.releasePicture();
       this.countFps();
     });
+  }
+
+  /** One frame at a given clock: simulation, camera, draw. The live loop and `startClip` share it. */
+  private drawFrame(seconds: number, dt: number) {
+    this.simulation.uniforms.uDtScale.value = THREE.MathUtils.clamp(dt * 60, 0.5, 2);
+    // First: the geometry of this very picture is set from here, before anything reads it.
+    this.pinPicture();
+    // Mesh and splat video do not consume the particle simulation.
+    if (!this.videoTexture || this.points.visible) this.simulation.step();
+    // VideoTexture already signals new frames via requestVideoFrameCallback
+    // and implements its own fallback. Do not upload 24 Hz video at 144 Hz.
+    if (this.videoTexture && this.videoElement) {
+      // Düzlemin ölçüsü fov/en-boy/video oranına bağlı; üçü de çalışma
+      // anında değişir (pencere boyutu, yeni kaynak, metadata geç gelir).
+      // Her karede yeniden oturtmak birkaç çarpma — ayrı bir olay yolu
+      // kurmaktan ucuz ve kaçak bırakmaz.
+      if (this.flatVideoOn) this.ensureFlatMesh();
+    }
+    // Okunan konum texture'Ä± her karede deÄŸiÅŸir (ping-pong) â€” render
+    // katmanÄ±nÄ±n material'Ä±na push edilir (uPositions sÃ¶zleÅŸmesi).
+    const uPositions = (this.pointsMaterial as THREE.ShaderMaterial).uniforms?.['uPositions'];
+    if (uPositions) uPositions.value = this.simulation.positionTexture;
+    this.pushLookUniforms();
+    this.applySway(dt);
+    // A clip owns the pose: damping left over from a drag must not move it.
+    if (this.clip) this.camera.lookAt(this.controls.target); else this.controls.update();
+    if (this.viewRoll) this.camera.rotateZ(this.viewRoll);
+    // SPLAT: alpha blend sırası CPU'da kurulur. controls.update()'ten SONRA
+    // (kamera matrisi güncel) ve composer.render()'dan ÖNCE olmalı — bir kare
+    // gecikmiş sıra, dönüş sırasında görünür popping demektir.
+    if (this.splatObject?.mesh.visible) {
+      this.camera.updateMatrixWorld();
+      this.splatObject.update(
+        this.camera,
+        this.splatSortModeName,
+        splatOpacityGate(this.splatMinOpacity, this.objectSeparation && !this.videoTexture, this.gaussianSource),
+        this.viewportPx,
+        this.splatObject.mesh.material as THREE.Material,
+      );
+    }
+    this.trackVideoFrame?.();
+    this.syncVideoOcclusion();
+    this.tickPasses(seconds);
+    if (this.xrSunuyor) {
+      // XR'DA POST-FX YOK — ve bu bir eksiklik değil, zincirin yapısı.
+      // EffectComposer TEK kamerayla, tam ekran quad'lar üzerinden çalışır;
+      // XR'da iki göz ve her karede güncellenen bir XR kamera dizisi var.
+      // Quad zinciri sahneyi XR pozuyla çizmez, eski kareyi iki göze birden
+      // yamar. Sahne doğrudan çizilir; kullanıcıya AR onboarding'inde
+      // "efektler kapalı" YAZILIR (sessiz sapma yok).
+      this.renderer.render(this.scene, this.camera);
+    } else {
+      this.composer.render();
+    }
   }
 
   /** Experiment hook (bench/verify): ?videoOrtme mode and pre-pass tuning at runtime. */
@@ -751,6 +773,8 @@ export class Engine {
   }
 
   private clearHiddenSurface() {
+    this.stopHiddenJob?.();
+    this.stopHiddenJob = undefined;
     this.hiddenSurface?.dispose();
     this.hiddenSurface = undefined;
     this.hiddenInput = undefined;
@@ -808,8 +832,15 @@ export class Engine {
       : this.renderModeName === 'points' && this.points.visible ? 'points' : null;
     const usable = !!this.hiddenInput && !this.videoTexture && !!mode;
     if (usable && this.hiddenSurface === undefined) {
-      this.hiddenSurface = createHiddenSurface(this.hiddenInput!);
+      const input = this.hiddenInput!, small = hiddenSurfaceInput(input);
+      this.hiddenSurface = createHiddenSurface({ ...input, ...small });
       if (this.hiddenSurface) this.scene.add(this.hiddenSurface.mesh);
+      // The smooth one is there at once. The one with the picture's own texture replaces it when it is ready.
+      this.stopHiddenJob = texturedHiddenSurface(small, surface => {
+        this.hiddenSurface?.dispose();
+        this.hiddenSurface = createHiddenSurface(input, surface);
+        if (this.hiddenSurface) this.scene.add(this.hiddenSurface.mesh);
+      });
     }
     const hidden = this.hiddenSurface;
     const material = (mode === 'shell' ? this.solidMesh!.material : mode === 'splat' ? this.splatObject!.mesh.material
@@ -1304,7 +1335,7 @@ setPointsMaterial(material: THREE.Material) {
     // Photo/ASCII/neon sizes are physical pixels tuned at the startup ratio.
     // Adaptive DPR ends in resize() -> here, so sprites keep their on-screen
     // size instead of growing when the ratio drops. They grow with a zoomed picture, or it thins out.
-    const spriteScale = this.currentDpr / this.initialDpr * (this.camera?.zoom || 1);
+    const spriteScale = this.currentDpr / this.initialDpr * (this.camera?.zoom || 1) * (this.renderScale || 1);
     if (u['uDprScale']) {
       u['uDprScale'].value = spriteScale;
     }
@@ -1424,7 +1455,8 @@ setPointsMaterial(material: THREE.Material) {
   }
 
   private onPicture?: (mediaTime: number) => void;
-  private pinned: { frame: VideoFrame; texture: THREE.VideoTexture; video: HTMLVideoElement } | null = null;
+  private heldPicture?: () => HeldPicture | null;
+  private pinned: { frame: VideoFrame | null; texture: THREE.VideoTexture; video: HTMLVideoElement } | null = null;
   private pinnedTime = Number.NaN;
   private pinnedVersion = -1;
 
@@ -1432,25 +1464,30 @@ setPointsMaterial(material: THREE.Material) {
    * Uploaded video: draw one known decoded picture and report its media time first. While the page
    * is busy the element already holds a picture 1-3 frames newer than its last frame callback said,
    * so a mask looked up by that time would sit beside the subject. Null returns to the element.
+   * `held`: a camera's picture from a moment ago (cameraDelay.ts) in place of the element's own.
    */
-  followPicture(report: ((mediaTime: number) => void) | null) {
+  followPicture(report: ((mediaTime: number) => void) | null, held?: () => HeldPicture | null) {
     this.onPicture = report ?? undefined;
+    this.heldPicture = held;
     this.pinnedTime = Number.NaN;
   }
 
   private pinPicture() {
     const texture = this.videoTexture, video = this.videoElement;
     if (!this.onPicture || !texture || !video || video.paused || video.seeking || video.readyState < 2) return;
-    let frame: VideoFrame;
-    try { frame = takePicture(video); } catch { return; } // no picture to take right now
-    (texture as THREE.Texture).image = frame;
-    if (frame.timestamp !== this.pinnedTime) {
-      this.pinnedTime = frame.timestamp;
+    const held = this.heldPicture?.();
+    if (this.heldPicture && !held) return;
+    let frame: VideoFrame | null = null;
+    if (!held) try { frame = takePicture(video); } catch { return; } // no picture to take right now
+    const time = held ? held.time : frame!.timestamp / 1e6;
+    (texture as THREE.Texture).image = held ? held.image : frame;
+    if (time !== this.pinnedTime) {
+      this.pinnedTime = time;
       texture.needsUpdate = true;
       this.pinnedVersion = texture.version;
     } else texture.version = this.pinnedVersion; // the late frame callback announces a picture already uploaded
     this.pinned = { frame, texture, video };
-    this.onPicture(frame.timestamp / 1e6);
+    this.onPicture(time);
   }
 
   private releasePicture() {
@@ -1458,7 +1495,7 @@ setPointsMaterial(material: THREE.Material) {
     const { frame, texture, video } = this.pinned;
     this.pinned = null;
     (texture as THREE.Texture).image = video;
-    frame.close();
+    frame?.close();
   }
 
   /** Offset in source coordinates. Texture upload flips Y once. */
@@ -1497,6 +1534,7 @@ setPointsMaterial(material: THREE.Material) {
     if (video) this.configurePhotoCamera(null);
     if (video) this.metricPhotoGeometry = null;
     if (video === this.videoElement) return;
+    if (this.clip) this.clip.stale = true;
     this.trackVideoFrame = undefined;
     this.videoLiveMaskOn = false;
     this.videoSplatHome = undefined;
@@ -1571,6 +1609,7 @@ setPointsMaterial(material: THREE.Material) {
    * varsa uHasImage yeniden 1 olur; yoksa derinlik rampasÄ±na dÃ¼ÅŸÃ¼lÃ¼r.
    */
   releasePhoto() {
+    if (this.clip) this.clip.stale = true;
     this.clearCheekSurface();
     const detail = this.photoSurface?.material.uniforms.uPhotoDetail;
     if (detail) detail.value = null;
@@ -2177,16 +2216,16 @@ if (entry && entry.material !== this.pointsMaterial) {
     const eskiBoyut = new THREE.Vector2();
     this.renderer.getSize(eskiBoyut);
     const eskiDpr = this.renderer.getPixelRatio();
-    const eskiCurrentDpr = this.currentDpr;
     try {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(w, h, false);
       this.composer.setPixelRatio(1);
       this.composer.setSize(w, h);
-      // Sprite boyutları fiziksel piksel (uDprScale = currentDpr/initialDpr):
-      // tampon büyüdükçe orantılı büyütülür, yoksa nokta bulutu ekrandakinden
-      // seyrek/soluk çıkar. Mantıksal değerdir, finally'de geri yüklenir.
-      this.currentDpr = eskiCurrentDpr * h / Math.max(1, eskiBoyut.y * eskiDpr);
+      // Sprite boyutları fiziksel piksel: tampon büyüdükçe orantılı büyütülür,
+      // yoksa nokta bulutu ekrandakinden seyrek/soluk çıkar. currentDpr'ye
+      // yazılmaz: video noktası boyunu tampon/currentDpr'den alır, orada
+      // çarpan birbirini götürüyor ve nokta ekrandaki pikselinde kalıyordu.
+      this.renderScale = h / Math.max(1, eskiBoyut.y * eskiDpr);
       this.renderer.getDrawingBufferSize(this.grainPass.uniforms.uResolution.value);
       this.renderer.getDrawingBufferSize(this.viewportPx);
       this.pushSharedUniformsAll();
@@ -2215,13 +2254,91 @@ if (entry && entry.material !== this.pointsMaterial) {
       this.renderer.setSize(eskiBoyut.x, eskiBoyut.y);
       this.composer.setPixelRatio(eskiDpr);
       this.composer.setSize(eskiBoyut.x, eskiBoyut.y);
-      this.currentDpr = eskiCurrentDpr;
+      this.renderScale = 1;
       this.renderer.getDrawingBufferSize(this.grainPass.uniforms.uResolution.value);
       this.renderer.getDrawingBufferSize(this.viewportPx);
       this.pushSharedUniformsAll();
       this.renderer.setRenderTarget(null);
     }
   }
+
+  /**
+   * Frame-by-frame clip: the live loop rests and the buffer keeps w×h until `end`. The picture fills the
+   * frame's height in both shapes, a closer camera shows it closer. `draw(t)` takes loops of the camera
+   * move, whole numbers are its start; it is synchronous and its canvas is valid only in the calling task (export.ts).
+   */
+  startClip(w: number, h: number, move: CameraMove | null) {
+    if (this.clip) throw new Error('Bir klip zaten çekiliyor');
+    const { domElement } = this.renderer, { enabled } = this.controls, { objectFit } = domElement.style;
+    const mouse = this.simulation.uniforms.uMouseActive.value;
+    const onScreen = this.pictureHigh * this.renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    const clip = this.clip = { stale: false, centre: 0.5 };
+    this.controls.enabled = false;
+    // The page shows the clip being drawn; its shape is not the canvas box's.
+    domElement.style.objectFit = 'contain';
+    // The sway on screen never repeats exactly; a clip gets its closed version.
+    this.setCameraMove(move ?? (this.swayEnabled ? 'salla' : null));
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(w, h, false);
+    this.composer.setPixelRatio(1);
+    this.composer.setSize(w, h);
+    this.camera.aspect = w / h;
+    this.updatePhotoCameraLens();
+    this.renderScale = this.pictureHigh * h / Math.max(1, onScreen);
+    this.renderer.getDrawingBufferSize(this.grainPass.uniforms.uResolution.value);
+    this.renderer.getDrawingBufferSize(this.viewportPx);
+    this.pushSharedUniformsAll();
+    return {
+      /** `seconds` is the clip's own clock, `picture` the decoded video frame of this moment, `centre` the
+       *  place across the picture (0..1) that a frame narrower than the picture shows in its middle. */
+      draw: (t: number, seconds: number, dt: number, picture?: HTMLCanvasElement, centre = 0.5): HTMLCanvasElement => {
+        if (clip.stale) throw new Error('kaynak değişti, klip bırakıldı');
+        if (centre !== clip.centre) {
+          clip.centre = centre;
+          this.updatePhotoCameraLens();
+        }
+        if (picture && this.videoTexture) {
+          (this.videoTexture as THREE.Texture).image = picture;
+          this.videoTexture.needsUpdate = true;
+        }
+        this.simulation.uniforms.uMouseActive.value = 0;
+        this.swayTime = t * MOVE_SECONDS;
+        // Trails fade per drawn frame and were tuned at 60 a second: draw as often as the screen would.
+        const steps = this.feedbackPass.uniforms.uFeedbackAmount.value > 0.001 ? Math.max(1, Math.round(dt * 60)) : 1;
+        for (let i = steps - 1; i >= 0; i--) this.drawFrame(seconds - i * dt / steps, dt / steps);
+        return domElement;
+      },
+      end: () => {
+        if (this.clip !== clip) return;
+        this.clip = null;
+        if (this.videoTexture && this.videoElement) {
+          (this.videoTexture as THREE.Texture).image = this.videoElement;
+          this.videoTexture.needsUpdate = true;
+        }
+        this.setCameraMove(null);
+        this.controls.enabled = enabled;
+        this.simulation.uniforms.uMouseActive.value = mouse;
+        domElement.style.objectFit = objectFit;
+        this.renderScale = 1;
+        // The pause is not a slow frame: it must not lower the resolution.
+        this.lastFrameTime = this.frameCount = 0;
+        this.lastFpsSample = performance.now();
+        this.renderer.setPixelRatio(this.currentDpr);
+        this.composer.setPixelRatio(this.currentDpr);
+        this.resize(); // the box may have changed meanwhile
+      },
+    };
+  }
+
+  /** Ready-made camera move around the pose on screen: plays one loop as a preview and rests again. null stops it. */
+  setCameraMove(move: CameraMove | null) {
+    const was = this.swaying;
+    this.move = move;
+    this.swayTime = 0;
+    this.syncSway(was);
+  }
+
+  private get swaying() { return this.swayEnabled || !!this.move; }
 
   /**
    * "Canlı fotoğraf" paralaks sway aç/kapat. AÇILDIĞI ANDAKI kamera pozu
@@ -2242,8 +2359,15 @@ if (entry && entry.material !== this.pointsMaterial) {
       this.swaySpeed = opts.speed;
     }
     if (enabled === this.swayEnabled) return;
+    const was = this.swaying;
     this.swayEnabled = enabled;
-    if (enabled) {
+    this.syncSway(was);
+  }
+
+  /** Sway and camera move share one base pose: taken when the first starts, given back when the last stops. */
+  private syncSway(was: boolean) {
+    if (this.swaying === was) return;
+    if (!was) {
       // Çapa ve taban aynı yerden kurulur (rebaseSway ikisini birden yazar).
       this.rebaseSway();
     } else {
@@ -2694,6 +2818,12 @@ if (this.photoData) {
     return this.currentDepthTexture;
   }
 
+  /** Subject of a photo in picture space; null for video, without a mask, and while separation fits the grid to it. */
+  get photoSubjectMask(): { data: Float32Array; width: number; height: number } | null {
+    const image = this.currentDepthTexture?.image, data = this.lastFgMask;
+    return image && data && this.photoData && !this.videoTexture && !this.objectSeparation ? { data, width: image.width, height: image.height } : null;
+  }
+
   /** Last object mask in depth space (resampled + dilated) - diagnostic overlay. */
   get foregroundMask(): Float32Array | null {
     return this.lastFgMask;
@@ -3055,7 +3185,7 @@ depth,
    *  manuel sürüklemenin BİTİMİNDE çağrılır) — sway her zaman "kullanıcının
    *  son bıraktığı yer"den devam eder, cameraHome'dan değil. */
   private rebaseSway() {
-    if (!this.swayEnabled) return;
+    if (!this.swaying) return;
     this.swayBasePos = this.camera.position.clone();
     this.swayBaseTarget = this.controls.target.clone();
     // GERİ DÖNÜŞ ÇAPASI DA TAZELENİR. Kapatınca kamera "sway açılmadan
@@ -3073,15 +3203,21 @@ depth,
    *  hesaplanır (birikimli sürüklenme yok). dt saniye; kare hızından
    *  bağımsız (SIM_PARAMS'taki uDtScale felsefesiyle aynı). */
   private applySway(dt: number) {
-    if (!this.swayEnabled || this.userInteracting || !this.swayBasePos || !this.swayBaseTarget) return;
-    this.swayTime += dt;
+    if (!this.swaying || (this.userInteracting && !this.clip) || !this.swayBasePos || !this.swayBaseTarget) return;
+    if (!this.clip) {
+      this.swayTime += dt;
+      if (this.move && this.swayTime >= MOVE_SECONDS) { this.setCameraMove(null); return; }
+    }
     const amp = THREE.MathUtils.degToRad(this.swayAmplitudeDeg);
-    const yaw = Math.sin(this.swayTime * 0.6 * this.swaySpeed) * amp;
-    const pitch = Math.sin(this.swayTime * 0.37 * this.swaySpeed) * amp * 0.6;
+    const { yaw, pitch, distance } = this.move
+      ? cameraMove(this.move, this.swayTime / MOVE_SECONDS, this.swayAmplitudeDeg)
+      : { yaw: Math.sin(this.swayTime * 0.6 * this.swaySpeed) * amp,
+        pitch: Math.sin(this.swayTime * 0.37 * this.swaySpeed) * amp * 0.6, distance: 1 };
     const offset = this.swayBasePos.clone().sub(this.swayBaseTarget);
     const spherical = new THREE.Spherical().setFromVector3(offset);
     spherical.theta += yaw;
     spherical.phi = THREE.MathUtils.clamp(spherical.phi + pitch, 0.05, Math.PI - 0.05);
+    spherical.radius *= distance;
     this.camera.position.copy(this.swayBaseTarget).add(new THREE.Vector3().setFromSpherical(spherical));
     this.controls.target.copy(this.swayBaseTarget);
   }
@@ -3122,16 +3258,24 @@ depth,
     // Share of the view that the picture takes without zoom.
     const high = cfg ? cfg.frameHeight : POINTS_WORLD_HEIGHT / (2 * DEFAULT_CAMERA_DISTANCE * Math.tan(Math.PI / 6));
     const wide = cfg ? cfg.frameWidth : high * (this.videoTexture ? this.videoAspect : this.photoGridAspect) / this.camera.aspect;
-    const zoom = this.camera.zoom = this.pictureFill ? Math.max(1, 0.95 * this.pictureFill / Math.max(high, wide)) : 1;
-    if (cfg) {
-      this.camera.fov = cfg.fov;
+    this.pictureHigh = high;
+    // A clip always fills its height: a wide picture loses its sides in 9:16, a tall one gets black
+    // sides in 16:9. A little more than the frame, so a move does not show the picture's edge.
+    const zoom = this.camera.zoom = this.clip ? CLIP_FILL / high : this.pictureFill ? Math.max(1, 0.95 * this.pictureFill / Math.max(high, wide)) : 1;
+    // The lens slides to the clip's subject, the camera stays: the relief looks the same. Never past the picture's edge.
+    // Flat video shows the whole picture in the frame: nothing to follow.
+    const room = Math.max(0, (wide * zoom * (1 - 2 * CLIP_EDGE) - 1) / 2);
+    const slide = this.clip && !this.flatVideoOn ? THREE.MathUtils.clamp((this.clip.centre - 0.5) * wide * zoom, -room, room) : 0;
+    if (cfg) this.camera.fov = cfg.fov;
+    if (cfg || slide) {
       // The offset is a share of the zoomed view: scaled along, or the picture leaves the middle.
-      this.camera.setViewOffset(this.camera.aspect*1000,1000,cfg.offsetX*zoom*this.camera.aspect*1000,cfg.offsetY*zoom*1000,this.camera.aspect*1000,1000);
-    }
+      this.camera.setViewOffset(this.camera.aspect*1000,1000,((cfg?.offsetX ?? 0)*zoom+slide)*this.camera.aspect*1000,(cfg?.offsetY ?? 0)*zoom*1000,this.camera.aspect*1000,1000);
+    } else if (this.camera.view) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 
   private resize() {
+    if (this.clip) return; // `end` reads the box again
     const width = this.renderer.domElement.parentElement?.clientWidth || 1;
     const height = this.renderer.domElement.parentElement?.clientHeight || 1;
     this.camera.aspect = width / height;
@@ -3149,6 +3293,7 @@ depth,
   }
 
   dispose() {
+    if (this.clip) this.clip.stale = true;
     this.stopVideoColorListeners?.();
     this.stopVideoColorListeners = null;
     this.layerTexture?.dispose();

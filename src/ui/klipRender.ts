@@ -12,6 +12,7 @@
 import { turAcisi } from './paylasim.ts';
 import { measureOutput } from '../engine/photoMeasurement.ts';
 import { cekimTuru, flySiniri, yolKamerasi } from './egitimControls.ts';
+import { kareSayisi, klipBoyutu, klipDosyasi, type KlipOrani } from './klipKodla.ts';
 import {
   kameraMerkezi, yorunge, type DeformSettings, type Egitim, type GsKamera,
 } from '../engine/reconstruction/egitim3dgs.ts';
@@ -38,11 +39,7 @@ export function deformGostergesi(choice: DeformChoice, strength: number): string
 
 // ── zaman çizelgesi ───────────────────────────────────────────────────────
 
-export const KLIP_FPS = 30;
-
-export function kareSayisi(sureSn: number, fps = KLIP_FPS): number {
-  return Math.round(sureSn * fps);
-}
+export { KLIP_FPS, kareSayisi, klipBoyutu, klipKodlayici, type KlipOrani } from './klipKodla.ts';
 
 /** Smoothstep: 0→0, 1→1, eğim iki uçta 0 (ease-in/out). */
 export function yumusak(x: number): number {
@@ -144,13 +141,6 @@ export function yayOrtasi(kameralar: readonly Vec3[], pivot: Vec3, yukari: Vec3,
 
 // ── kadraj ────────────────────────────────────────────────────────────────
 
-export type KlipOrani = '16:9' | '9:16';
-
-export function klipBoyutu(oran: KlipOrani, kisa = 1080): { w: number; h: number } {
-  const uzun = Math.round((kisa * 16) / 9);
-  return oran === '16:9' ? { w: uzun, h: kisa } : { w: kisa, h: uzun };
-}
-
 /** Kamerayı W×H çıktıya taşır. Kısa kenar görüş açısını korur: 9:16'da özne
  * yatay klipteki boyutunda kalır, kadraj yukarı/aşağı uzar. Asal nokta
  * kaydırması aynı ölçekle taşınır, çıktının ortasına göre. */
@@ -216,17 +206,6 @@ export function derecele(px: Uint8ClampedArray, maske: Float32Array, d: Derece):
     px[p + 1] = lg[gi] * v;
     px[p + 2] = lb[bi] * v;
   }
-}
-
-// ── kodlayıcı ─────────────────────────────────────────────────────────────
-
-/** H.264/MP4 varsa o (her mecra açar), yoksa VP9/WebM. */
-export async function klipKodlayici(
-  kodlayabilir: (codec: 'avc' | 'vp9') => Promise<boolean>,
-): Promise<{ kap: 'mp4' | 'webm'; codec: 'avc' | 'vp9' }> {
-  if (await kodlayabilir('avc')) return { kap: 'mp4', codec: 'avc' };
-  if (await kodlayabilir('vp9')) return { kap: 'webm', codec: 'vp9' };
-  throw new Error('Bu tarayıcıda H.264 ya da VP9 video kodlayıcı yok');
 }
 
 // ── orkestra ──────────────────────────────────────────────────────────────
@@ -335,42 +314,18 @@ async function renderKlip(
   const n = kareSayisi(secim.sureSn);
   const yolu = klipKameraYolu(e, ev, secim.tur);
   const kamera = (t: number) => kadrajKamerasi(yolu(t), w, h);
-  const ara = document.createElement('canvas');
-  ara.width = w;
-  ara.height = h;
-  const ctx = ara.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('2D canvas unavailable');
   const maske = vinyetMaskesi(w, h, KLIP_VINYET);
   const { imzaCiz } = await import('./imzaCiz');
-  // @ts-expect-error vendored JS, tip dosyası yok
-  const mb = await import('../vendor/splat.js/vendor/mediabunny.min.mjs');
-  const kod = await klipKodlayici((codec) => mb.canEncodeVideo(codec, { width: w, height: h }));
-  const hedef = new mb.BufferTarget();
-  const cikti = new mb.Output({
-    format: kod.kap === 'mp4' ? new mb.Mp4OutputFormat({ fastStart: 'in-memory' }) : new mb.WebMOutputFormat(),
-    target: hedef,
-  });
-  const kaynak = new mb.CanvasSource(ara, { codec: kod.codec, bitrate: mb.QUALITY_HIGH });
-  cikti.addVideoTrack(kaynak, { frameRate: KLIP_FPS });
-  await cikti.start();
-  try {
-    await klipKareleri(e, secim.tur, klipTepeGucu(secim.tur, secim.kaydirici), n,
-      { deform: deformAyari(secim.tur, secim.kaydirici), fade: secim.fade },
-      async (i, t) => {
-        await e.kareCiz(kamera(t), ctx);
-        const img = ctx.getImageData(0, 0, w, h);
-        derecele(img.data, maske, KLIP_DERECE);
-        ctx.putImageData(img, 0, 0);
-        imzaCiz(ctx, w, h);
-        await kaynak.add(i / KLIP_FPS, 1 / KLIP_FPS);
-        ilerleme((i + 1) / n);
-      }, signal);
-    kaynak.close();
-    await cikti.finalize();
-  } catch (error) {
-    await cikti.cancel().catch(() => undefined);
-    throw error;
-  }
-  const tip = kod.kap === 'mp4' ? 'video/mp4' : 'video/webm';
-  return { blob: new Blob([hedef.buffer], { type: tip }), kap: kod.kap, kareSayisi: n };
+  const dosya = await klipDosyasi(w, h, (ctx, ekle) => klipKareleri(e, secim.tur, klipTepeGucu(secim.tur, secim.kaydirici), n,
+    { deform: deformAyari(secim.tur, secim.kaydirici), fade: secim.fade },
+    async (i, t) => {
+      await e.kareCiz(kamera(t), ctx);
+      const img = ctx.getImageData(0, 0, w, h);
+      derecele(img.data, maske, KLIP_DERECE);
+      ctx.putImageData(img, 0, 0);
+      imzaCiz(ctx, w, h);
+      await ekle(i);
+      ilerleme((i + 1) / n);
+    }, signal), true);
+  return { ...dosya, kareSayisi: n };
 }

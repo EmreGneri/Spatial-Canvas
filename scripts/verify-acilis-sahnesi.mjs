@@ -107,7 +107,7 @@ assert.match(app, /if \(!canliKaynak\) return/, 'canlı model ön ısıtması fo
 assert.match(app, /const canliKaynak = cameraOn \|\| !!videoDosya;/, 'ısıtma koşulu canlı kaynağa bağlı değil');
 // Kullanıcının kendi görüntüsü GERÇEK boru hattından geçmeli — analitik
 // derinlik yalnız bizim çizdiğimiz sahne için geçerlidir.
-assert.match(app, /handleFile\(file: File\) \{\s*\n\s*indirmeSifirla\(\);/, 'yeni işte artakalan indirme satırı temizlenmiyor');
+assert.match(app, /handleFile\(file: File\) \{\s*\n(?:\s*if \(SAHNE_DOSYASI[^\n]*\n)?\s*indirmeSifirla\(\);/, 'yeni işte artakalan indirme satırı temizlenmiyor');
 
 // ── DÜRÜSTLÜK BEYANI ───────────────────────────────────────────────────────
 // Analitik sahneyi model çıktısıymış gibi sunmak, projenin eleştirdiği şey.
