@@ -201,6 +201,14 @@ export async function inferDavidMaske(
     console.warn('DAViD maskesi: WebGPU yok; eski özne maskesiyle devam.');
     return null;
   }
+  if (!maskeOturumuVar) {
+    // A broken download says nothing about the model: the next photo tries again.
+    try { await maskeBaytlariniGetir(); }
+    catch (err) {
+      console.warn('DAViD maskesi inmedi; bu fotoğraf eski özne maskesiyle.', err);
+      return null;
+    }
+  }
   try {
     const maske = await modeliKos(await oturumlariHazirla(araclar).maske(), bgrTensoru(rgba, S), S, araclar.gpuSirasinaGir, trace, 'david.mask.run');
     if (!maske) throw new Error('DAViD maske çıktısı geçersiz (şekil/NaN)');

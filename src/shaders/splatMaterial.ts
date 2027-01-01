@@ -76,6 +76,22 @@ export function splatFalloff(rNorm: number): number {
 }
 
 /**
+ * Share of its colour that a flat grid of splats shows in front of nothing: between their soft centres the
+ * background comes through. `scale` and `opacity` are the user's two controls.
+ */
+export function splatCoverage(scale: number, opacity: number): number {
+  const reach = Math.ceil(scale), n = 4;
+  let open = 0;
+  for (let k = 0; k < n * n; k++) {
+    let light = 1;
+    for (let y = -reach; y <= reach + 1; y++) for (let x = -reach; x <= reach + 1; x++)
+      light *= 1 - opacity * splatFalloff(Math.hypot((k % n + 0.5) / n - x, (Math.floor(k / n) + 0.5) / n - y) / scale);
+    open += light;
+  }
+  return 1 - open / (n * n);
+}
+
+/**
  * Ekranda bir splat'ın inebileceği en küçük yarıçap (piksel). Altına inen
  * splat KAYBOLUR (örnekleme ızgarasını ıskalar) ve uzak yüzeyler delik delik
  * görünür. Yarıçap tabana çekilir, ALFA da alan oranıyla (r/rmin)² kısılır —

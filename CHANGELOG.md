@@ -3,6 +3,40 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2027-01-01 — Solid ve Splat görünümde yandan boşluklar, anlaşılır hata mesajları, takılmayan modeller
+
+Çevrimdışı ölçüldü (uygulamanın kendi geometri koduyla, bu bilgisayarın işlemcisinde). Splat dolgusuna Emre tarayıcıda baktı; telefonda
+henüz denenmedi.
+
+- **Video ve kamera, Solid, nesne ayırma kapalı** (`metricPhotoGeometry.ts`): yandan bakınca öznenin arkası siyah boşluktu, çünkü videoda
+  fotoğraftaki gibi bir arka katman yoktur. Artık derinlik basamağının kenarından arkadaki yüzeyin rengi, kamera ışını boyunca, o yüzeye
+  kadar iner. Önden bakınca görünmez. 5 video karesinde 16°'de resmin içindeki siyah pay binde 29-132 → binde 0-4. Üçgen sayısı aynı;
+  kabuğun kurulması derinlik karesi başına 5-6 ms iken 5-13 ms ölçüldü. Dolgu uydurmadır: kalabalık arka planda yatay çizgiler görünür ve
+  kareden kareye değişir; öznenin eski yerinde ince bir dış çizgi kalır. Nesne ayırma açıkken ve fotoğrafta çıktı bire bir aynı.
+- **Video ve kamera, Splat, nesne ayırma kapalı** (`createVideoFill`, `Engine.syncVideoFill`): aynı dolgu beneklerin arkasına ayrı bir yüzey
+  olarak çizilir. Yalnız beneklerin açık bıraktığı yer kurulur: derinlik basamakları ve 45°'den dik yüzeyler (`only`). Önden görünmediği için
+  basamaktaki hücreler de arkadaki yüzeyin rengini alır; öznenin eski yerindeki dış çizgi burada kalmaz. Parlaklığı beneklerin örtme
+  payına uyar (`splatCoverage`), sahne döndükçe yavaşça belirir. Splat çiziminin işlemcideki taklidiyle, 5 video karesinde 16°'de boşluk payı
+  binde 16-164 → binde 0-7. Bedeli: sahne yandan görünürken derinlik karesi başına yaklaşık 9-14 ms; önden bakarken hiç kurulmaz.
+- **Fotoğraf, Solid ve Crystal, nesne ayırma kapalı**: kabuk 192 yerine 384 ızgarayla kurulur (`PHOTO_SHELL_GRID`), kenar tırtıkları küçülür.
+  - Alçak basamak (0,2 dünya biriminden az) ve geniş bir yokuşun başı ile sonu artık yırtılmaz: arkalarında gösterilecek katman yoktu, askıda ve
+    saçta yarık açılıyordu.
+  - Parçaların çevresindeki koyu noktalı çizgi (ön yüz ile arka kapak arasındaki duvar) fotoğrafta çizilmez.
+  - Yanakta ve saçta havada kalan kırıntılar atılır: `tornAt` artık derinliği arka katmana daha yakın olan örneği özneye saymaz
+    (`hiddenSurface.ts`, kenar dokusunun mavi kanalı). Nokta bulutu ve splat da bu kuralı kullanır.
+  - 16°'de kapalı boşluk, resmin bindesi olarak, V2 modeliyle örnekler: 4,87 → 0,10 · 8,09 → 3,03 · 3,73 → 0,00 · 21,17 → 18,54. Üç fotoğrafta
+    biraz arttı (en çok 0,14 → 1,05). Önden görünüm değişmez.
+  - Bedeli: kabuk fotoğraf başına bir kez yaklaşık 25 ms yerine 93 ms'de kurulur, bellekte 5,5 MB yerine 22 MB tutar.
+- **Hata mesajları** (`App.tsx`, `sourceGuard.ts`): açılamayan dosya, desteklenmeyen tür ve kamera hatası artık ekranda kapatılabilen bir satırda,
+  sebebiyle yazılır. 16 megapikselden büyük fotoğraf küçültülerek açılır.
+- **Modeller**: bir model indirilemezse yalnız o fotoğrafta atlanır, sonrakinde yeniden denenir; eskiden sayfa yenilenene kadar kapalı
+  kalıyordu (`segmentation.ts`, `davidDepth.ts`). Canlı derinlik işçisi çökerse kendiliğinden yeniden başlar, dakikada en çok bir kez (`liveModelClient.ts`). Parça
+  ayrıntısı yarıda hata verirse derinlik bozulmadan kalır (`depth.ts`).
+- **Düzeltme** (`sahneDosyasi.ts`): cihaza sığmayan 3D sahne dosyasında en görünür noktaları seçen sınır yuvarlanmış, karşılaştırılan sayı
+  yuvarlanmamıştı; tam sınırdaki noktalar atılıyordu.
+- Kontrol: `scripts/verify-live-model-client.mjs` (yeni, `npm run verify` içinde); `verify-metric-photo-geometry`, `verify-hidden-surface`,
+  `verify-seg-birefnet`, `verify-source-guard` genişletildi. `npm run verify` listesindeki 194 kontrolün hepsi depo dışındaki kopyada geçti.
+
 ## 2026-12-31 — Fotoğraf: gövde kalınlığı yüze göre, temiz yüzey, daha az uydurma yama
 
 Ölçü: 23 lisanslı fotoğraf (19 kişi, 4 başka özne), işlemcide V2-small + BiRefNet; karşılaştırma için çok daha büyük bir model (MoGe-2,

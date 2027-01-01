@@ -229,7 +229,7 @@ export async function sahneOku(
   const sh = shK ? new Float32Array(tavan * shK * 3) : null;
   let n = 0;
   await gez((dv, o) => {
-    if (n >= tavan || !y.oku(dv, o, data, n) || onem(data, n * STRIDE) < esik) return;
+    if (n >= tavan || !y.oku(dv, o, data, n) || Math.fround(onem(data, n * STRIDE)) < esik) return; // esik was rounded by its Float32Array
     if (sh) y.shOku!(dv, o, sh, n, shK);
     n++;
   }, y.sayi > tavan ? 0.5 : 1, y.sayi > tavan ? 0.5 : 0);

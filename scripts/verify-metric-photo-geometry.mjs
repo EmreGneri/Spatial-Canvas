@@ -121,11 +121,35 @@ for(let i=0;i<tiltedShell.shell.length;i++)if(tiltedShell.shell[i]){near(tiltedS
   const covered=mesh=>{let area=0,worst=0;for(let i=0;i<mesh.indices.length;i+=3){const t=[...mesh.indices.subarray(i,i+3)];
     if(!t.every(v=>mesh.shell[v]===1))continue;
     const [a,b,d]=t.map(v=>{const [x,y,z]=mesh.positions.subarray(v*3,v*3+3);return [x/(1-z/D),y/(1-z/D),z];});
-    area+=((b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]))/2;worst=Math.max(worst,Math.max(a[2],b[2],d[2])-Math.min(a[2],b[2],d[2]));}
+    const seen=((b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]))/2;area+=seen;
+    if(Math.abs(seen)>1e-7)worst=Math.max(worst,Math.max(a[2],b[2],d[2])-Math.min(a[2],b[2],d[2]));}
     return {area,worst};};
   const plain=covered(buildMetricPhotoShell(wide,32));assert.ok(plain.area<5.9,'the step leaves holes without the fill');
   for(const near_ of [false,true]){const {area,worst}=covered(buildMetricPhotoShell(wide,32,{cameraDistance:D,near:near_}));
     near(area,6,1e-3);assert.ok(worst<=plain.worst+1e-6,`no curtain between the surfaces: ${worst}`);}
+  // From the side a video shows the colour of the surface behind the step: no black hole, no copy of the subject.
+  const gap=(mesh,angle,row)=>{const c=Math.cos(angle),s=Math.sin(angle),spans=[];
+    for(let i=0;i<mesh.indices.length;i+=3){const t=[...mesh.indices.subarray(i,i+3)].map(v=>{const [x,y,z]=mesh.positions.subarray(v*3,v*3+3),w=D-x*s-z*c;return [(x*c-z*s)/w,y/w];});
+      if((t[1][0]-t[0][0])*(t[2][1]-t[0][1])-(t[1][1]-t[0][1])*(t[2][0]-t[0][0])<=0)continue;
+      const cut=[];for(let k=0;k<3;k++){const [a,b]=[t[k],t[(k+1)%3]];if((a[1]<row)!==(b[1]<row))cut.push(a[0]+(b[0]-a[0])*(row-a[1])/(b[1]-a[1]));}
+      if(cut.length===2)spans.push(cut.sort((p,q)=>p-q));}
+    spans.sort((p,q)=>p[0]-q[0]);let end=spans[0][1],worst=0;for(const [a,b] of spans){worst=Math.max(worst,a-end);end=Math.max(end,b);}return worst;};
+  const video=buildMetricPhotoShell(wide,32,{cameraDistance:D,near:false}), count=3*33**2;
+  for(const row of [-.1,.003,.12]){assert.ok(gap(video,.28,row)<1e-4,`hole from the side: ${gap(video,.28,row)}`);
+    assert.ok(gap(buildMetricPhotoShell(wide,32,{cameraDistance:D,near:true}),.28,row)>.05,'the measure sees a hole');}
+  assert.ok(video.shell.length>count);
+  for(let i=count;i<video.shell.length;i++)assert.ok(video.uvs[i*2]>.4+(1-video.uvs[i*2+1])*.2,'the colour behind the step');
+  // Splats draw the surfaces. For them only what they leave open: with those surfaces there is no hole either.
+  const rest=buildMetricPhotoShell(wide,32,{cameraDistance:D,near:false,only:true}), flat=33**2;
+  const join=(a,b)=>{const k=a.positions.length/3;return{positions:Float32Array.from([...a.positions,...b.positions]),indices:Uint32Array.from([...a.indices,...b.indices].map((v,i)=>i<a.indices.length?v:v+k))};};
+  const splats={positions:video.positions,indices:video.indices.filter(v=>v<flat)}; // front triangles share no corner with the others
+  for(const row of [-.1,.003,.12]){assert.ok(gap(splats,.28,row)>.05,'splats alone leave a hole');
+    assert.ok(gap(join(splats,rest),.28,row)<1e-4,`hole between splats: ${gap(join(splats,rest),.28,row)}`);}
+  for(const v of rest.indices){assert.ok(v>=count||v<flat,'no backing and no walls');
+    assert.ok(v<flat||rest.uvs[v*2]>.4+(1-rest.uvs[v*2+1])*.2,'the colour behind the step, also where the step itself was');}
+  const ground=lean=>buildMetricPhotoShell(createFullPhotoProjection(Float32Array.from({length:n*n},(_,i)=>Math.floor(i/n)/(n-1)*lean),n,n,2,2,1.5,D),32,{cameraDistance:D,near:false,only:true});
+  assert.equal(ground(.5),null,'nothing is open on a wall or a gentle slope');
+  assert.ok(ground(1).indices.filter(v=>v<flat).length>2000,'on a steep slope the splats lie apart: it is drawn as it is');
 }
 // CPU buffer integration and explicit-null fallback are real API paths.
 const home=createHomeTexture();fillPositionsFromDepth(home,display,W,H,{foregroundMask:mask,metricProjection:p});
@@ -200,6 +224,15 @@ assert.equal(engine.metricPhotoGeometry,null,'video clears photo calibration');
   // Three surfaces close together: the cells between them lie flat on the farthest one.
   const three=Float32Array.from({length:n*n},(_,i)=>i%n<14?.8:i%n<17?.55:.2);
   assert.equal(tall(buildMetricPhotoShell(createFullPhotoProjection(three,n,n,2,2,1.5,D,true),96,fill)),0,'no curtain between two far sides');
+  // A step with no layer behind it stays joined, however sharp: torn, the view would go through a strap or a strand.
+  const g=384, whole=column=>buildMetricPhotoShell(createFullPhotoProjection(Float32Array.from({length:g*g},(_,i)=>column(i%g)),g,g,2,2,1.5,D,true),g,fill).indices
+    .every(i=>i<2*(g+1)**2||i>=3*(g+1)**2||Math.abs((i-2*(g+1)**2)/(g+1)-g/2)>g/2-6); // the outermost rows cannot look further
+  assert.ok(whole(x=>x<120?.58:.5),'a low step is not torn');
+  assert.ok(!whole(x=>x<120?.7:.3),'a high step is');
+  // The foot of a wide slope belongs to it: no holes where it levels out.
+  assert.ok(whole(x=>{const t=Math.max(0,Math.min(1,(x-150)/16));return .1+.85*t*t*(3-2*t);}),'a wide slope is whole up to its ends');
+  // The finer photo grid keeps the two sides of a real step apart as well.
+  assert.equal(tall(buildMetricPhotoShell(photo,384,fill)),0,'no curtain on the photo grid');
   // A wall as steep as a step goes on, so it stays whole; from behind it does not stand before the room.
   const wall=Float32Array.from({length:n*n},(_,i)=>Math.max(.1,.95-.06*(i%n))), front=buildMetricPhotoShell(createFullPhotoProjection(wall,n,n,2,2,1.5,D,true),96,fill), side=97*97;
   assert.ok(tall(front,i=>i<side)>96*10,'a steep wall stays joined');

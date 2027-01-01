@@ -100,6 +100,25 @@ function makulLogit() {
   console.log('[2] WebGPU yok → null, kurulum yok ✓');
 }
 
+// [2b] yarıda kalan indirme: o fotoğraf BiRefNet'siz, sonraki fotoğraf yeniden dener
+{
+  gpuVar(true);
+  const originalFetch = globalThis.fetch;
+  let creates = 0;
+  ort.InferenceSession.create = async () => {
+    creates++;
+    return { run: async () => ({ output_image: { dims: DIMS, data: makulLogit() } }), release: async () => {} };
+  };
+  const { tarayiciBirefnet } = await taze();
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
+  assert.equal(await tarayiciBirefnet(girdi), null, 'indirme hatası null dönmeli (fırlatmamalı)');
+  assert.equal(creates, 0);
+  globalThis.fetch = originalFetch;
+  assert.ok(await tarayiciBirefnet(girdi), 'bağlantı gelince aynı oturumda yeniden denenmeli');
+  assert.equal(creates, 1);
+  console.log('[2b] indirme hatası kalıcı değil ✓');
+}
+
 // [3] kurulum hatası → null ve oturum boyunca kapalı (115 MB tekrar inmez)
 {
   gpuVar(true);

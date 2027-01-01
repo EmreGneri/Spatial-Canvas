@@ -34,7 +34,8 @@ export interface HiddenSurface extends HiddenLayer {
   inner: HiddenLayer | null;
   /**
    * RGBA for `tornAt` (sourceColor.ts). Red: nearest depth around the sample. Green: how surely the
-   * step beside it uncovers one of these layers, 0 where `covered` is 0.
+   * step beside it uncovers one of these layers, 0 where `covered` is 0. Blue: where the photo itself is nearer,
+   * the depth halfway to the background. A sample beyond it is only a stretched copy of its colour; else 0.
    */
   edges: Uint8Array;
 }
@@ -288,6 +289,7 @@ export function buildHiddenSurface(input: HiddenSurfaceInput, size = 384, textur
     // Beside the subject the photo itself is the background. There is nothing to add.
     covered[i] = Number(grown[i] > 0 && top[i] - far[i * 3] > STEP && (textured || far[i * 3 + 1] < PLAIN));
     edges[i * 4] = Math.round(255 * high[i]);
+    if (covered[i] && depth[i] - far[i * 3] > STEP) edges[i * 4 + 2] = Math.round(127.5 * (far[i * 3] + depth[i]));
     edges[i * 4 + 3] = 255;
     // Only where the estimate continues the far side. Elsewhere the subject keeps its connection.
     if (!inner?.covered[i] && (!covered[i] || deep?.[i] || low[i] - far[i * 3] > STEP)) continue;

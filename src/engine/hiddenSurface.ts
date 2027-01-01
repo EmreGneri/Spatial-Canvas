@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { buildHiddenSurface, hiddenShell, type HiddenLayer, type HiddenSurface, type HiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
+import type { ShellMeshData } from './reconstruction/mesh.ts';
+import { SOURCE_COLOR_GLSL } from '../shaders/sourceColor.ts';
+import { splatCoverage } from '../shaders/splatMaterial.ts';
 
 /** Splats already cover the front view. This is their lighting on a plain surface behind them. */
 const splatLike = () => new THREE.ShaderMaterial({
   name: 'hidden-surface',
-  uniforms: { uHiddenPush: { value: 0 } },
+  uniforms: {
+    uHiddenPush: { value: 0 }, uHiddenGain: { value: 1 },
+    // A photo's own texture is decoded and whole; a video lends the splats' values (createVideoFill).
+    uDecodeVideo: { value: 0 }, uSourceUvTransform: { value: new THREE.Vector4(0, 0, 1, 1) },
+  },
   vertexShader: /* glsl */ `
     uniform float uHiddenPush;
     varying vec2 vUv;
@@ -23,14 +30,15 @@ const splatLike = () => new THREE.ShaderMaterial({
     }
   `,
   fragmentShader: /* glsl */ `
+    ${SOURCE_COLOR_GLSL}
     uniform sampler2D uHiddenColor;
-    uniform float uBrightness, uLightStrength, uFogDensity;
+    uniform float uHiddenGain, uBrightness, uLightStrength, uFogDensity;
     uniform vec3 uLightDir, uFogColor;
     varying vec2 vUv;
     varying vec3 vNormalW;
     varying float vViewDepth;
     void main() {
-      vec3 col = texture2D(uHiddenColor, vUv).rgb;
+      vec3 col = decodeSourceColor(texture2D(uHiddenColor, sourceColorUv(vUv))).rgb * uHiddenGain;
       float diff = max(dot(normalize(vNormalW), normalize(uLightDir)), 0.0);
       col *= mix(1.0, 0.35 + 0.65 * diff, uLightStrength) * uBrightness;
       float fog = 1.0 - exp(-uFogDensity * uFogDensity * vViewDepth * vViewDepth);
@@ -102,6 +110,49 @@ const texture = (data: Uint8Array, width: number, height: number) => {
   return t;
 };
 
+const shellGeometry = (shell: ShellMeshData | null) => {
+  const geometry = new THREE.BufferGeometry();
+  if (shell) {
+    geometry.setAttribute('position', new THREE.BufferAttribute(shell.positions, 3));
+    geometry.setAttribute('normal', new THREE.BufferAttribute(shell.normals, 3));
+    geometry.setAttribute('uv', new THREE.BufferAttribute(shell.uvs, 2));
+    geometry.setAttribute('aShell', new THREE.BufferAttribute(shell.shell, 1));
+    geometry.setIndex(new THREE.BufferAttribute(shell.indices, 1));
+  }
+  return geometry;
+};
+
+/** Behind a video's splats: the openings of the current depth frame, in the colours of the picture on screen. */
+export function createVideoFill() {
+  const material = splatLike(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), material), u = material.uniforms;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = -1;
+  // At the depth of the splats it would cut thin lines into the ones it runs through.
+  u.uHiddenPush.value = 0.05;
+  let tuned = '', coverage = 1;
+  return {
+    mesh,
+    show(shell: ShellMeshData | null) {
+      mesh.geometry.dispose();
+      mesh.geometry = shellGeometry(shell);
+    },
+    /** `weight`: 0 is black, as if nothing were there, so that it does not appear at once while the view turns. */
+    use(splats: THREE.ShaderMaterial, weight: number) {
+      const from = splats.uniforms, scale = from.uSplatScale.value, opacity = from.uSplatOpacity.value;
+      // Shared by reference: the next video frame and the sliders reach it by themselves.
+      for (const key of [...SPLAT_KEYS, 'uDecodeVideo', 'uSourceUvTransform']) u[key] = from[key];
+      u.uHiddenColor = from.uImageTexture;
+      // As bright as the splats beside it, which let some of the black background through.
+      if (tuned !== (tuned = `${scale} ${opacity}`)) coverage = splatCoverage(scale, opacity);
+      u.uHiddenGain.value = coverage * weight;
+    },
+    dispose() {
+      mesh.removeFromParent();
+      mesh.geometry.dispose(); material.dispose();
+    },
+  };
+}
+
 /**
  * The photo's background, continued behind its subject, on the same camera rays as every mode. Solid and
  * Crystal draw it with their own material, so every slider reaches it.
@@ -128,15 +179,7 @@ function createLayer(input: HiddenMeshInput, surface: HiddenLayer) {
   for (let i = 0; i < pixels; i++) for (let c = 0; c < 3; c++) rgba[i * 4 + c] = Math.round(surface.rgb[i * 3 + c] * 255);
   const color = texture(rgba, surface.rgbWidth, surface.rgbHeight);
   color.colorSpace = THREE.SRGBColorSpace;
-  const shell = hiddenShell(surface, input.worldHeight, input.depthRange, input.aspect, input.cameraDistance);
-  const geometry = new THREE.BufferGeometry();
-  if (shell) {
-    geometry.setAttribute('position', new THREE.BufferAttribute(shell.positions, 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(shell.normals, 3));
-    geometry.setAttribute('uv', new THREE.BufferAttribute(shell.uvs, 2));
-    geometry.setAttribute('aShell', new THREE.BufferAttribute(shell.shell, 1));
-    geometry.setIndex(new THREE.BufferAttribute(shell.indices, 1));
-  }
+  const geometry = shellGeometry(hiddenShell(surface, input.worldHeight, input.depthRange, input.aspect, input.cameraDistance));
   const splats = splatLike(), points = pointLike();
   const mesh = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(geometry, splats);
   mesh.frustumCulled = false;

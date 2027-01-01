@@ -34,7 +34,7 @@ import { createPhotoSurface } from './photoSurface.ts';
 import { createCheekSurface } from './cheekSurface.ts';
 import { splatlariIsinaOturt } from './splatGeometri.ts';
 import { drawReduced } from './drawReduced.ts';
-import { createHiddenSurface, texturedHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
+import { createHiddenSurface, createVideoFill, texturedHiddenSurface, type HiddenMeshInput } from './hiddenSurface.ts';
 import { hiddenSurfaceInput } from './reconstruction/hiddenSurface.ts';
 import { createDiskBackdrop, createDiskLook } from './diskLook.ts';
 import type { YuzSonucu } from './vision/yuzTespit.ts';
@@ -78,7 +78,7 @@ import { buildSilhouette, MASK_DILATE_RADIUS, resampleBilinear } from './reconst
 import { settleContour } from './reconstruction/derinlikDetay.ts';
 import { buildShellMesh, type ShellMeshData } from './reconstruction/mesh.ts';
 import { applySeparationCrop, computeMaskCropRect, cropChannels, kabukMaskesi } from './reconstruction/crop.ts';
-import { buildMetricPhotoShell, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, subjectDepth, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
+import { buildMetricPhotoShell, PHOTO_SHELL_GRID, createFullPhotoProjection, createMetricPhotoProjection, cropMetricPhotoGeometry, metrikYuzRolyefi, subjectDepth, updateMetricPhotoSplatGeometry, type MetricPhotoGeometry } from './reconstruction/metricPhotoGeometry.ts';
 import { photoReferenceCamera } from './reconstruction/photoPerspective.ts';
 import { subjectZSpan, videoZSpan } from './reconstruction/sampler.ts';
 import { yuzAgirligi, yuzler, yuzRolyefiUygula, type YuzRolyefi } from './reconstruction/yuzRolyef.ts';
@@ -233,6 +233,9 @@ export class Engine {
   private hiddenSurface?: ReturnType<typeof createHiddenSurface>;
   private hiddenInput?: HiddenMeshInput;
   private stopHiddenJob?: () => void;
+  /** Splat video without separation, and the depth frame its openings were filled for. */
+  private videoFill?: ReturnType<typeof createVideoFill>;
+  private videoFillInput?: object;
   private diskLook?: ReturnType<typeof createDiskLook>;
   /** Behind a separated photo's discs. undefined: not built yet, null: no usable subject. */
   private diskBackdrop?: ReturnType<typeof createDiskBackdrop>;
@@ -748,6 +751,7 @@ export class Engine {
       }
     }
     this.syncHiddenSurface(!!scene && !layerEdit);
+    this.syncVideoFill(!!scene && !layerEdit);
     if (mode && this.videoTexture && !honoured && !disk && this.occlusionIgnoredLogged !== this.renderModeName) {
       this.occlusionIgnoredLogged = this.renderModeName;
       console.info(`videoOrtme=${mode}: ignored in draw mode '${this.renderModeName}'${layerEdit ? ' (layer edit)' : ''}; only the point-cloud mode honours it`);
@@ -780,6 +784,8 @@ export class Engine {
     this.hiddenSurface?.dispose();
     this.hiddenSurface = undefined;
     this.hiddenInput = undefined;
+    this.videoFill?.dispose();
+    this.videoFill = this.videoFillInput = undefined;
     this.diskBackdrop?.dispose();
     this.diskBackdrop = undefined;
   }
@@ -858,6 +864,28 @@ export class Engine {
       material.uniforms.uReveal.value = active
         ? THREE.MathUtils.smoothstep(Math.hypot(eye!.x, eye!.y) / Math.max(eye!.length(), .001), .02, .15) : 0;
     }
+  }
+
+  /** Solid carries its own fill. Splats leave a depth step open: filled only while the view shows it. */
+  private syncVideoFill(oblique: boolean) {
+    const input = this.layerInput, splats = this.splatObject;
+    const on = !!(oblique && this.videoTexture && this.renderModeName === 'splat' && this.gaussianSource !== 'authored'
+      && splats?.mesh.visible && input && !this.layerGap);
+    if (on && !this.videoFill) {
+      this.videoFill = createVideoFill();
+      this.scene.add(this.videoFill.mesh);
+    }
+    if (!this.videoFill) return;
+    this.videoFill.mesh.visible = on;
+    if (!on) return;
+    const eye = this.camera!.position;
+    this.videoFill.use(splats!.mesh.material as THREE.ShaderMaterial,
+      THREE.MathUtils.smoothstep(Math.hypot(eye.x, eye.y) / Math.max(eye.length(), .001), .02, .15));
+    if (this.videoFillInput === input) return;
+    this.videoFillInput = input!;
+    this.videoFill.show(buildMetricPhotoShell(createFullPhotoProjection(input!.depth, input!.width, input!.height,
+      POINTS_WORLD_HEIGHT, POINTS_DEPTH_RANGE, this.videoAspect, DEFAULT_CAMERA_DISTANCE), 96,
+      { cameraDistance: DEFAULT_CAMERA_DISTANCE, near: false, only: true }));
   }
 
   /** Leave GPU time to WebGPU training while its view covers this canvas. */
@@ -2749,7 +2777,7 @@ if (this.photoData) {
           POINTS_DEPTH_RANGE, sourceAspect, DEFAULT_CAMERA_DISTANCE, fullPhotoScene)
         : photoProjection;
       // Same rule as video: a cell across a depth step continues the surface behind it instead of leaving a hole.
-      const shellData = shellProjection ? buildMetricPhotoShell(shellProjection, undefined,
+      const shellData = shellProjection ? buildMetricPhotoShell(shellProjection, fullScene ? PHOTO_SHELL_GRID : undefined,
         fullScene ? { cameraDistance: DEFAULT_CAMERA_DISTANCE, near: false, steepOnly: true } : undefined) : buildShellMesh(crop.depth, crop.depthWidth, crop.depthHeight, {
           // Ayırma KAPALIYKEN kabuk maskeyle kesilmez ("tüm sahne"); toggle setDepth'i yeniden çağırır.
           foregroundMask: kabukMaskesi(crop.mask, this.objectSeparation),

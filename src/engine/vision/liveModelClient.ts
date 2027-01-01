@@ -10,6 +10,9 @@ export type LiveModelRequest = { id: number } & (
   | { frame: VideoFrame; cuts: FrameCut[] });
 export type LiveModelResponse = { id: number; data?: Float32Array; dims?: number[]; netMs?: number; pixels?: ArrayBuffer[]; error?: string };
 
+/** A worker that fails again this soon after a restart is not helped by another one. */
+const RENEW_EVERY_MS = 60_000;
+
 /** The networks in a worker. `broken` means the worker itself is gone, not that one frame failed. */
 export class LiveModelClient {
   broken = false;
@@ -17,10 +20,18 @@ export class LiveModelClient {
   cannotRead = false;
   private sequence = 0;
   private readonly jobs = new Map<number, { resolve: (r: LiveModelResponse) => void; reject: (e: Error) => void }>();
-  private readonly worker: Worker;
+  private readonly create: () => Worker;
+  private worker: Worker;
+  private renewedAt = -Infinity;
+  private renewing: Promise<void> | null = null;
 
-  constructor(worker = new Worker(new URL('./liveModelWorker.ts', import.meta.url), { type: 'module' })) {
-    this.worker = worker;
+  constructor(create = () => new Worker(new URL('./liveModelWorker.ts', import.meta.url), { type: 'module' })) {
+    this.create = create;
+    this.worker = this.open();
+  }
+
+  private open() {
+    const worker = this.create();
     worker.onmessage = ({ data }: MessageEvent<LiveModelResponse>) => {
       const job = this.jobs.get(data.id);
       this.jobs.delete(data.id);
@@ -28,13 +39,29 @@ export class LiveModelClient {
     };
     worker.onerror = event => this.fail(new Error(event.message || 'live model worker failed'));
     worker.onmessageerror = () => this.fail(new Error('live model worker message failed'));
+    return worker;
   }
 
   private fail(error: Error) {
     this.broken = true;
+    this.close(error);
+  }
+
+  private close(error: Error) {
     this.worker.terminate();
     for (const job of this.jobs.values()) job.reject(error);
     this.jobs.clear();
+  }
+
+  /** A lost GPU device (sleep, driver reset) fails every later job of its worker. A new worker gets a new device. */
+  private renew(reason: Error) {
+    return this.renewing ??= (async () => {
+      console.warn('Live model failed, starting its worker again', reason);
+      this.renewedAt = performance.now();
+      this.close(reason);
+      this.worker = this.open();
+      await this.load('small');
+    })().finally(() => { this.renewing = null; });
   }
 
   private request(message: LiveModelRequest extends infer R ? R extends unknown ? Omit<R, 'id'> : never : never,
@@ -50,6 +77,17 @@ export class LiveModelClient {
   async load(net: 'small' | 'tiny') { await this.request({ net, girdi: 0, width: 0, height: 0 }, []); }
 
   async run(net: 'small' | 'tiny', frame: ImageData, girdi: number): Promise<LiveNetOutput> {
+    await this.renewing;
+    try {
+      return await this.runOnce(net, frame, girdi);
+    } catch (error) {
+      if (this.broken || (!this.renewing && performance.now() - this.renewedAt < RENEW_EVERY_MS)) throw error;
+      await this.renew(error as Error);
+      return this.runOnce(net, frame, girdi);
+    }
+  }
+
+  private async runOnce(net: 'small' | 'tiny', frame: ImageData, girdi: number): Promise<LiveNetOutput> {
     const copy = frame.data.slice().buffer; // the page keeps drawing from this frame
     const { data, dims, netMs } = await this.request({ net, girdi, width: frame.width, height: frame.height, data: copy }, [copy]);
     return { data: data!, dims: dims!, netMs: netMs! };

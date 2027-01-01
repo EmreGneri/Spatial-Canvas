@@ -807,7 +807,14 @@ export async function estimateDepth(
   }
   // GÜN E (bulgu 11) — ÖZNE KIRPMA ÇIKARIMI + FREKANS BİRLEŞTİRME.
   if (subject) {
-    await mergeSubjectDetail(normalized, subject, outWidth, outHeight, source, model, RawImageCtor, trace);
+    // Optional like the tiles above: without it the whole-picture depth is already valid.
+    const before = Float32Array.from(normalized);
+    try {
+      await mergeSubjectDetail(normalized, subject, outWidth, outHeight, source, model, RawImageCtor, trace);
+    } catch (err) {
+      normalized.set(before);
+      console.warn('Özne detay aşaması atlandı.', err);
+    }
   }
   if (smoothingEnabled) {
     smoothDepthSteps(normalized, outWidth, outHeight);

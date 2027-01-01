@@ -45,9 +45,9 @@ export const TORN_GLSL = /* glsl */ `
   /** side: how much of the subject's side, in depth units, is kept before its stretched tail. */
   float tornAt(vec2 uv, float worldZ, float side) {
     if (uReveal <= 0.0) return 0.0;
-    vec2 edge = texture2D(uTorn, uv).rg;
+    vec3 edge = texture2D(uTorn, uv).rgb;
     float depth = worldZ / ${POINTS_DEPTH_RANGE.toFixed(1)} + 0.5;
-    return uReveal * edge.g * smoothstep(side, side * 1.4, edge.r - depth);
+    return uReveal * max(edge.g * smoothstep(side, side * 1.4, edge.r - depth), step(depth + 0.004, edge.b));
   }
 `;
 

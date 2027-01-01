@@ -18,7 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { captureGeneration, sourceErrorMessage } = await import('../src/sourceGuard.ts');
+const { cameraErrorMessage, captureGeneration, sourceErrorMessage, sourceKind } = await import('../src/sourceGuard.ts');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -108,6 +108,22 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   assert.match(generic, /^HATA/);
   assert.match(generic, /kaboom/, 'Error olmayan ret de metne doner');
   assert.doesNotMatch(generic, /HEVC|HEIC/, 'genel yol yanlis ipucu vermez');
+}
+
+// [3b] Telefon dosyasi tursuz gelebilir; kamera hatasi ne yapilacagini soyler; hata sahnede gorunur.
+{
+  assert.equal(sourceKind({ name: 'IMG_0002.HEIC', type: '' }), 'image');
+  assert.equal(sourceKind({ name: 'IMG_0001.MOV', type: '' }), 'video');
+  assert.equal(sourceKind({ name: 'a.bin', type: 'image/png' }), 'image');
+  assert.equal(sourceKind({ name: 'notlar.pdf', type: 'application/pdf' }), null);
+  assert.match(sourceErrorMessage({ name: 'IMG_0002.HEIC', type: '' }, 'x'), /JPG\/PNG/);
+  const denied = Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+  assert.match(cameraErrorMessage(denied), /izin/);
+  assert.match(cameraErrorMessage(new Error('kaboom')), /kaboom/);
+  const app = readFileSync(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), 'utf8');
+  assert.match(app, /sayFailure\(sourceErrorMessage\(file, err\)\)/);
+  assert.match(app, /sayFailure\(cameraErrorMessage\(err\)\)/);
+  assert.match(app, /sourceFailure && !busy/);
 }
 
 // [4] App kablolamasi (metin degismezleri).

@@ -243,8 +243,12 @@ export function updateMetricPhotoSplatGeometry(home: Float32Array, grid: number,
   }
 }
 
-/** Width of a depth step on the live shell grid. */
-const STEP_CELLS = 3;
+/** Cells of the live shell grid, and the width of a depth step on it. */
+const SHELL_GRID = 192, STEP_CELLS = 3;
+/** A photo's shell: near the resolution of its depth map, so a contour is not a staircase from the side. */
+export const PHOTO_SHELL_GRID = 384;
+/** World depth of a photo's step up to which its two sides stay joined. */
+const LOW_STEP = 0.2;
 
 /**
  * Depth (1 = near) of a separated subject for a surface that the mask cuts later: the background, which is
@@ -264,9 +268,14 @@ export function subjectDepth(depth: Float32Array, mask: Float32Array): Float32Ar
  * at (0, 0, cameraDistance): no hole from the front, no curtain from the side. Left out: the cell is dropped.
  * `steepOnly`: a photo's grid is twice as fine, where the side of a nose looks like a blurred step: only the
  * cells that would be dropped are filled.
+ * `only`: nothing but what splats, which draw the surfaces themselves, leave open from the side: depth steps and
+ * the slopes on which they lie apart. Not for the front view: a cell there has the colour behind the step, so that
+ * no outline of the subject stays on the background.
  */
 export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSize = 192,
-  fill?: { cameraDistance: number; near: boolean; steepOnly?: boolean }): ShellMeshData | null {
+  fill?: { cameraDistance: number; near: boolean; steepOnly?: boolean; only?: boolean }): ShellMeshData | null {
+  // The same widths of the picture on every grid.
+  const fine = Math.max(1, Math.round(gridSize / SHELL_GRID)), stepCells = STEP_CELLS * fine;
   const side = gridSize + 1, count = side * side, all = count * (fill ? 3 : 2);
   const samples = new Float32Array(count * 4);
   const positions = new Float32Array(all * 3), uvs = new Float32Array(all * 2);
@@ -302,7 +311,7 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
     const dz = samples[v * 4 + 2] - samples[u * 4 + 2], run = across(u, v);
     if (fill?.steepOnly) {
       if (Math.abs(dz) <= PHOTO_STEEP * run) return false;
-      // A mirror or a wall seen along its length is as steep, but goes on: up to two cells further each way.
+      // A mirror or a wall seen along its length is as steep, but goes on: 1 % of the picture further each way.
       const step = v - u;
       let from = u, to = v, cells = 1;
       const next = (at: number, by: number) => {
@@ -311,8 +320,19 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
         cells++;
         return j;
       };
-      for (let k = 0; k < 2; k++) { from = next(from, -step); to = next(to, step); }
-      return (samples[to * 4 + 2] - samples[from * 4 + 2]) / dz < 0.7 * cells;
+      let height = Math.abs(dz), low = u, high = v;
+      for (let k = 0; k < 2 * fine; k++) {
+        from = next(from, -step); to = next(to, step);
+        if (k < fine) {
+          height = Math.max(height, Math.abs(samples[to * 4 + 2] - samples[from * 4 + 2]));
+          low = from; high = to;
+        }
+      }
+      // Near the foot or the top of such a slope only one side goes on, without the landing of a second step.
+      const goesOn = (a: number, b: number) => (samples[b * 4 + 2] - samples[a * 4 + 2]) / dz > 0.5 * fine;
+      if (goesOn(v, high) && goesOn(high, to) || goesOn(low, u) && goesOn(from, low)) return false;
+      // No layer is drawn behind a low step (hiddenSurface.ts): torn, the view would go through it.
+      return height > LOW_STEP && (samples[to * 4 + 2] - samples[from * 4 + 2]) / dz < 0.7 * cells;
     }
     if (Math.abs(dz) > 6 * run) return true;
     // Not on a separated subject: its background is already close behind it, and a nose or cheek is as steep.
@@ -330,8 +350,8 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
   // Third vertex block: every sample moved to the farthest (nearest) surface around it. Depth steps are
   // two or three cells wide, so the cell's own corners would leave slats between the surfaces.
   let copied: Uint32Array | null = null;
-  /** Corners of the photo cells whose far sides lie apart (hair before an arm before a wall), with their farthest. */
-  const flat: number[] = [];
+  /** Corners of their own, four numbers each: the samples that give the camera ray, the depth, the colour and the normal. */
+  const extra: number[] = [];
   if (fill) {
     copied = new Uint32Array(count);
     const rows = new Uint32Array(count);
@@ -339,13 +359,13 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
       && (samples[a * 4 + 2] > samples[b * 4 + 2]) === fill.near;
     for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
       let best = y * side + x;
-      for (let q = Math.max(0, x - STEP_CELLS); q <= Math.min(gridSize, x + STEP_CELLS); q++) if (better(y * side + q, best)) best = y * side + q;
+      for (let q = Math.max(0, x - stepCells); q <= Math.min(gridSize, x + stepCells); q++) if (better(y * side + q, best)) best = y * side + q;
       rows[y * side + x] = best;
     }
     for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
       const v = y * side + x, j = v + 2 * count;
       let best = rows[v];
-      for (let q = Math.max(0, y - STEP_CELLS); q <= Math.min(gridSize, y + STEP_CELLS); q++) if (better(rows[q * side + x], best)) best = rows[q * side + x];
+      for (let q = Math.max(0, y - stepCells); q <= Math.min(gridSize, y + stepCells); q++) if (better(rows[q * side + x], best)) best = rows[q * side + x];
       const z = samples[best * 4 + 2], ray = (1 - z / fill.cameraDistance) / (1 - samples[v * 4 + 2] / fill.cameraDistance);
       positions[j * 3] = samples[v * 4] * ray; positions[j * 3 + 1] = samples[v * 4 + 1] * ray; positions[j * 3 + 2] = z;
       uvs.set(uvs.subarray(v * 2, v * 2 + 2), j * 2);
@@ -357,19 +377,25 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
     if (samples[a * 4 + 3] < .5 || samples[b * 4 + 3] < .5 || samples[c * 4 + 3] < .5) return;
     if (torn(a, b) || torn(b, c) || torn(c, a)) {
       if (!fill) return;
+      if (fill.only) { for (const v of [a, b, c]) extra.push(v, copied![v], copied![v], copied![v]); return; }
       const far = (v: number) => samples[copied![v] * 4 + 2];
       const last = far(a) <= far(b) && far(a) <= far(c) ? a : far(b) <= far(c) ? b : c;
-      if (fill.steepOnly && Math.max(far(a), far(b), far(c)) - far(last) > .03) for (const v of [a, b, c]) flat.push(v, copied![last]);
+      // Joined, far sides that lie apart (hair before an arm before a wall) would be a curtain between them.
+      if (fill.steepOnly && Math.max(far(a), far(b), far(c)) - far(last) > .03) for (const v of [a, b, c]) extra.push(v, copied![last], v, copied![last]);
       else for (const v of [a, b, c]) indices[filled++] = v + 2 * count;
       return;
     }
-    indices[filled++] = a; indices[filled++] = b; indices[filled++] = c;
+    const slope = (fill?.only || fill?.steepOnly) && (leans(a, b) || leans(b, c) || leans(c, a));
+    if (!fill?.only || slope) {
+      indices[filled++] = a; indices[filled++] = b; indices[filled++] = c;
+    }
     // Beyond 45 degrees a photo's surface is soon seen from behind, where the backing would stand before the scene
     // as a dark slab: the wall of a room, the far side of an arm. Left out, the view goes through.
-    if (!fill?.steepOnly || !(leans(a, b) || leans(b, c) || leans(c, a))) {
+    if (!fill?.only && !(fill?.steepOnly && slope)) {
       indices[filled++] = c + count; indices[filled++] = b + count; indices[filled++] = a + count;
     }
-    edge(a, b); edge(b, c); edge(c, a);
+    // The walls between both sides close a cut-out figure. Around every part of a whole photo they are a dotted dark line.
+    if (!fill?.steepOnly) { edge(a, b); edge(b, c); edge(c, a); }
     // Front normals use only the observed surface; backing and walls cannot soften its contour.
     const x = positions[a * 3], y = positions[a * 3 + 1], z = positions[a * 3 + 2];
     const bx = positions[b * 3] - x, by = positions[b * 3 + 1] - y, bz = positions[b * 3 + 2] - z;
@@ -383,28 +409,46 @@ export function buildMetricPhotoShell(projection: MetricPhotoProjection, gridSiz
     const a = y * side + x, b = a + 1, c = a + side, d = c + 1;
     triangle(a,c,b); triangle(b,c,d);
   }
-  if (!filled) return null;
+  if (!filled && !extra.length) return null;
   for (let i=0;i<count;i++) {
     const x = normals[i*3], y = normals[i*3+1], z = normals[i*3+2], length = Math.sqrt(x*x+y*y+z*z);
     for(let k=0;k<3;k++) { normals[i*3+k] = length ? normals[i*3+k]/length : Number(k===2); normals[(i+count)*3+k]=-normals[i*3+k]; }
   }
   if (copied) for (let v = 0; v < count; v++) normals.set(normals.subarray(copied[v] * 3, copied[v] * 3 + 3), (v + 2 * count) * 3);
+  /** The nearest sample on the surface behind `v`, and one farther out on it. */
+  const beside = (v: number) => {
+    const level = samples[copied![v] * 4 + 2] + .1, x = v % side, y = (v - x) / side;
+    let best = copied![v], distance = Infinity;
+    for (let q = Math.max(0, y - stepCells); q <= Math.min(gridSize, y + stepCells); q++)
+      for (let p = Math.max(0, x - stepCells); p <= Math.min(gridSize, x + stepCells); p++) {
+        const d = (p - x) ** 2 + (q - y) ** 2;
+        if (d < distance && samples[(q * side + p) * 4 + 2] < level) { best = q * side + p; distance = d; }
+      }
+    const dx = best % side - x, dy = (best - best % side) / side - y, px = x + dx * 4, py = y + dy * 4, out = py * side + px;
+    return [best, px >= 0 && py >= 0 && px <= gridSize && py <= gridSize && samples[out * 4 + 2] < level ? out : best];
+  };
+  const drop = (v: number) => samples[v * 4 + 2] - samples[copied![v] * 4 + 2];
   for (let i = 0; i < listed; i += 2) {
     const a = first[i], b = first[i + 1], low = Math.min(a, b), step = Math.abs(a - b);
     if (uses[low * 3 + (step === 1 ? 0 : step === side ? 2 : 1)] !== 1) continue;
-    for (const v of [b, a, a + count, b, a + count, b + count]) indices[filled++] = v;
+    // A video has no layer behind its steps (hiddenSurface.ts): the colour of the surface behind goes from the edge
+    // down to that surface, along the camera rays. Nothing from the front, no black hole from the side.
+    if (fill && !fill.near && !fill.steepOnly && Math.min(drop(a), drop(b)) > .06) {
+      const [ca, oa] = beside(a), [cb, ob] = beside(b);
+      const A = [a, a, oa, ca], B = [b, b, ob, cb], a1 = [a, copied![a], ca, ca], b1 = [b, copied![b], cb, cb];
+      extra.push(...B, ...A, ...a1, ...B, ...a1, ...b1);
+    } else if (!fill?.only) for (const v of [b, a, a + count, b, a + count, b + count]) indices[filled++] = v;
   }
-  if (!flat.length) return { positions,uvs,normals,shell,indices:indices.slice(0,filled) };
-  // Joined, those far sides would be a curtain between them. Each such cell gets corners of its own.
-  const more = flat.length / 2, longer = (a: Float32Array, size: number) => { const out = new Float32Array(a.length + more * size); out.set(a); return out; };
+  if (!extra.length) return { positions,uvs,normals,shell,indices:indices.slice(0,filled) };
+  const more = extra.length / 4, longer = (a: Float32Array, size: number) => { const out = new Float32Array(a.length + more * size); out.set(a); return out; };
   const p = longer(positions, 3), t = longer(uvs, 2), m = longer(normals, 3), s = longer(shell, 1);
   const list = new Uint32Array(filled + more);
   list.set(indices.subarray(0, filled));
   for (let k = 0; k < more; k++) {
-    const v = flat[k * 2], from = flat[k * 2 + 1], j = all + k, z = samples[from * 4 + 2];
+    const v = extra[k * 4], colour = extra[k * 4 + 2], from = extra[k * 4 + 3], j = all + k, z = samples[extra[k * 4 + 1] * 4 + 2];
     const ray = (1 - z / fill!.cameraDistance) / (1 - samples[v * 4 + 2] / fill!.cameraDistance);
     p.set([samples[v * 4] * ray, samples[v * 4 + 1] * ray, z], j * 3);
-    t.set(uvs.subarray(v * 2, v * 2 + 2), j * 2);
+    t.set(uvs.subarray(colour * 2, colour * 2 + 2), j * 2);
     m.set(normals.subarray(from * 3, from * 3 + 3), j * 3);
     s[j] = 1;
     list[filled + k] = j;

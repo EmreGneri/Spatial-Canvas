@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import { settleContour } from '../src/engine/reconstruction/derinlikDetay.ts';
 import { buildHiddenSurface, hiddenShell, hiddenSurfaceInput } from '../src/engine/reconstruction/hiddenSurface.ts';
+import { createVideoFill } from '../src/engine/hiddenSurface.ts';
+import { splatCoverage } from '../src/shaders/splatMaterial.ts';
 
 const w = 200, h = 160;
 /** A wall that recedes to the right (blue to green), with a red subject in front that touches the lower border. */
@@ -37,6 +39,10 @@ for (const useMask of [false, true]) for (const blur of [0, 4]) {
   assert.ok(s.edges[at(71, 100) * 4 + 1] > 200 && s.edges[at(71, 100) * 4] > 195);
   assert.equal(s.edges[at(100, 100) * 4 + 1], 0);
   assert.equal(s.edges[at(20, 100) * 4 + 1], 0);
+  // A copy of the subject's colour nearer to the wall than to the subject is torn; the open wall has no such limit.
+  const limit = s.edges[at(100, 100) * 4 + 2] / 255;
+  assert.ok(Math.abs(limit - (0.8 + wall(100)) / 2) < 0.03, `halfway between the wall and the subject: ${limit}`);
+  assert.equal(s.edges[at(20, 100) * 4 + 2], 0);
 
   const shell = hiddenShell(s, 2, 2, w / h, 3.5);
   assert.ok(shell && shell.indices.length % 3 === 0);
@@ -115,4 +121,23 @@ assert.deepEqual(kept0, soft.input.depth, 'a surface known to be whole keeps its
 const slope = Float32Array.from({ length: w * h }, (_, i) => (i % w) / w * 4 % 1.01 * 0.9);
 const kept = settleContour(slope, new Float32Array(w * h).fill(1), w, h);
 assert.equal(kept[at(25, 50)], slope[at(25, 50)]);
+// A video's splats: the fill takes the picture on screen and the sliders by reference, and is no brighter than they are.
+const value = v => ({ value: v }), splats = { uniforms: {
+  uImageTexture: value('frame'), uDecodeVideo: value(1), uSourceUvTransform: value(null), uSplatScale: value(1), uSplatOpacity: value(.85),
+  uBrightness: value(1), uLightStrength: value(.4), uLightDir: value(null), uFogDensity: value(0), uFogColor: value(null) } };
+const fill = createVideoFill();
+fill.use(splats, 1);
+const u = fill.mesh.material.uniforms;
+assert.equal(u.uHiddenColor, splats.uniforms.uImageTexture);
+for (const key of ['uDecodeVideo', 'uSourceUvTransform', 'uBrightness', 'uLightStrength', 'uFogDensity']) assert.equal(u[key], splats.uniforms[key], key);
+const usual = u.uHiddenGain.value;
+assert.ok(usual > .6 && usual < .95, `splats let some background through: ${usual}`);
+fill.use(splats, 0);
+assert.equal(u.uHiddenGain.value, 0, 'nothing to see where the view begins to turn');
+splats.uniforms.uSplatOpacity.value = .4; fill.use(splats, 1);
+assert.ok(u.uHiddenGain.value < usual * .7, 'fainter splats, fainter fill');
+assert.equal(splatCoverage(1, 0), 0);
+assert.ok(splatCoverage(3, 1) > .99, 'large opaque splats close');
+fill.show(null); fill.dispose();
+
 console.log('verify-hidden-surface: ok');

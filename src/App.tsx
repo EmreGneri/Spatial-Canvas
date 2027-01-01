@@ -95,7 +95,8 @@ import {
 import { exportPly, exportPNG, exportWebM } from './engine/export';
 import { sayacGiris } from './sayac';
 import { buildFusionScene, captureKeyframes } from './engine/vision/videoPipe';
-import { captureGeneration, sourceErrorMessage } from './sourceGuard';
+import { drawReduced } from './engine/drawReduced';
+import { cameraErrorMessage, captureGeneration, sourceErrorMessage, sourceKind } from './sourceGuard';
 
 /**
  * Video/kamera luminance yolunda temporal smoothing katsayısı (kalite kararı):
@@ -352,6 +353,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   const [log, setLog] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [photoPreview, setPhotoPreview] = useState(false);
+  const [sourceFailure, setSourceFailure] = useState<string | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [videoEdgeCleanup, setVideoEdgeCleanup] = useState(VIDEO_EDGE_CLEANUP_DEFAULT);
   const [liveRates, setLiveRates] = useState({ model: 0, flow: 0 });
@@ -535,6 +537,11 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   }, [materials]);
 
   const say = (line: string) => setLog((prev) => [...prev.slice(-(LOG_LIMIT - 1)), line]);
+  /** A failure the user has to know about: the log is in a closed panel, this line stays on the scene. */
+  const sayFailure = (line: string) => {
+    say(line);
+    setSourceFailure(line.replace(/^HATA[^:]*:\s*/, ''));
+  };
 
   /** Preset kütüphanesinin okuyup yazdığı hedefler — panelle aynı sözleşme. */
   const panelHedefleri = () => ({
@@ -566,6 +573,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   function teardownSource() {
     setVideoLook(false);
     setPhotoPreview(false);
+    setSourceFailure(null);
     engineRef.current?.setSuspended(false);
     // Every pending async source path (photo inference, camera prompt, video
     // decode, live-depth start) sees this and stops before writing anything.
@@ -901,7 +909,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       say('depth → engine · point cloud konumları positionTexture\'dan okunur');
     } catch (err) {
       measurementStatus = isCurrent() ? 'failed' : 'cancelled';
-      if (isCurrent()) say(`HATA: ${err instanceof Error ? err.message : String(err)}`);
+      if (isCurrent()) sayFailure(`HATA: fotoğraf tamamlanamadı (${err instanceof Error ? err.message : String(err)}); sayfayı yenileyip tekrar dene`);
     } finally {
       if (previewTimer !== undefined) clearInterval(previewTimer);
       if (photoGpuBudget && isCurrent()) engineRef.current?.setSuspended(egitimDosya !== null);
@@ -1993,6 +2001,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             releaseIsNet();
             setLiveStats(previous => ({ ...previous, path: 'fallback' }));
             say('canlı derinlik: ardışık 3 hata; parlaklık vekiline dönüldü');
+            sayFailure('HATA: derinlik modeli durdu, sahne yaklaşık; sayfayı yenileyip tekrar dene');
             depthFilter.stop();
             stopTracking();
             stopLookahead();
@@ -2394,7 +2403,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       if (!isCurrent()) return;
       // A failed play() leaves the stream open; release it so the light goes off.
       teardownSource();
-      say(`HATA kamera: ${err instanceof Error ? err.message : String(err)}`);
+      sayFailure(cameraErrorMessage(err));
     } finally {
       cameraStartingRef.current = false;
     }
@@ -2414,9 +2423,9 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
   async function handleFile(file: File) {
     if (SAHNE_DOSYASI.test(file.name)) { sahneDosyasiAc(file); return; }
     indirmeSifirla();
-    const isVideo = file.type.startsWith('video/');
-    if (!isVideo && !file.type.startsWith('image/')) {
-      say(`desteklenmiyor: ${file.type || file.name}`);
+    const kind = sourceKind(file), isVideo = kind === 'video';
+    if (!kind) {
+      sayFailure(`HATA: "${file.name}" açılamaz; fotoğraf, video ya da 3D sahne (.ply, .splat) seç`);
       return;
     }
     teardownSource(); // canlı döngü varsa dursun
@@ -2463,7 +2472,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
         const image = await loadImage(url);
         if (!isCurrent()) return;
         sayacGiris('foto');
-        await run(image, undefined, file); // EXIF yalnız bu fotoğrafın dosyasından okunur.
+        await run(withinCanvasLimit(image), undefined, file); // EXIF yalnız bu fotoğrafın dosyasından okunur.
       }
     } catch (err) {
       // Stale: the newer source's teardown aborted this one; it owns the UI now.
@@ -2472,7 +2481,7 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
       // file so "3D eğit" is not offered for a video that cannot play.
       teardownSource();
       setVideoDosya(null);
-      say(sourceErrorMessage(file, err));
+      sayFailure(sourceErrorMessage(file, err));
     } finally {
       if (!isVideo) URL.revokeObjectURL(url);
     }
@@ -3285,7 +3294,14 @@ export default function App() {  const containerRef = useRef<HTMLDivElement>(nul
             ms'yi aşan işlerde ekranda bir şey DEĞİŞMELİ. Model yükleme, RMBG
             ve derinlik çıkarımı saniyeler sürüyordu ve tek geri bildirim en
             alttaki log satırıydı — kullanıcı donmuş sanıyordu. */}
-        {(busy || photoPreview) && (
+        {sourceFailure && !busy && (
+          <div role="alert" style={{ ...calismaKatmani, right: 10, width: 'fit-content', alignItems: 'flex-start', pointerEvents: 'auto' }}>
+            <span style={{ overflowWrap: 'anywhere' }}>{sourceFailure}</span>
+            <button type="button" aria-label="Uyarıyı kapat" onClick={() => setSourceFailure(null)}
+              style={{ background: 'none', border: 0, color: 'inherit', cursor: 'pointer', font: 'inherit', padding: '0 4px' }}>×</button>
+          </div>
+        )}
+        {(busy || (photoPreview && !sourceFailure)) && (
           <div style={calismaKatmani}>
             <span style={calismaNokta} />
             {/* İNDİRME VARSA ONU SÖYLE. "işleniyor…" 131 MB boyunca da aynı
@@ -3660,6 +3676,21 @@ function syntheticImage(): HTMLCanvasElement {
   ctx.arc(KURE.x, KURE.y, KURE.r, 0, Math.PI * 2);
   ctx.fill();
 
+  return canvas;
+}
+
+/**
+ * iOS Safari leaves a canvas above 16.7 million pixels empty, so the models would read a blank picture.
+ * Photos below that (12 MP phones) are passed on as they are.
+ */
+const MAX_PHOTO_PIXELS = 16_000_000;
+function withinCanvasLimit(image: HTMLImageElement): HTMLImageElement | HTMLCanvasElement {
+  const { naturalWidth, naturalHeight } = image, fit = Math.sqrt(MAX_PHOTO_PIXELS / (naturalWidth * naturalHeight));
+  if (!(fit < 1)) return image;
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(naturalWidth * fit);
+  canvas.height = Math.floor(naturalHeight * fit);
+  drawReduced(canvas.getContext('2d', { willReadFrequently: true })!, image, naturalWidth, naturalHeight, canvas.width, canvas.height);
   return canvas;
 }
 

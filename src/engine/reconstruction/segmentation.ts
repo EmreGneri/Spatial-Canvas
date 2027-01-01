@@ -178,8 +178,17 @@ export function birefnetOlasilik(logit: Float32Array): Float32Array | null {
  */
 export async function tarayiciBirefnet(girdi: { data: Float32Array; dims: number[] }, trace: PhotoMeasurement | null = currentPhotoMeasurement()): Promise<Float32Array | null> {
   if (!TARAYICI_BIREFNET || birefnetKapali) return null;
+  const gpuVar = typeof navigator !== 'undefined' && 'gpu' in navigator;
+  // A broken download says nothing about the model: only this photo goes without it, the next one tries again.
+  if (gpuVar && !birefnetSession) {
+    try { await downloadBirefnet(); }
+    catch (e) {
+      console.warn(`[seg] tarayıcı BiRefNet inmedi, bu fotoğraf IS-Net ile: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
+  }
   try {
-    if (typeof navigator === 'undefined' || !('gpu' in navigator)) throw new Error('WebGPU yok');
+    if (!gpuVar) throw new Error('WebGPU yok');
     // Yalnız WebGPU: wasm'a düşmek dakikalar sürer ve 32-bit yığında bad_alloc verir.
     yukleBirefnet ??= onceRetry(async () => {
       const pending = downloadBirefnet();
