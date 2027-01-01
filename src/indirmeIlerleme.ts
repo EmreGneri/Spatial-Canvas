@@ -212,6 +212,8 @@ export async function ilerlemeliGetir(
     }
     if (!response.ok) throw new Error(`${ad}: ${response.status} ${response.statusText}`);
     const length = Number(response.headers.get('content-length') ?? 0);
+    // The live site compresses models on the fly and sends no length; a pinned model's size is known anyway.
+    const total = integrity?.size ?? length;
     let buffer: ArrayBuffer;
     if (!response.body) {
       buffer = await Promise.race([response.arrayBuffer(), aborted]); received = buffer.byteLength;
@@ -223,7 +225,7 @@ export async function ilerlemeliGetir(
           if (done) break;
           if (!value) continue;
           reset(); chunks.push(value); received += value.byteLength;
-          indirmeBildir(url, { ad, inen: received, toplam: length > 0 ? length : undefined });
+          indirmeBildir(url, { ad, inen: received, toplam: total > 0 ? total : undefined });
         }
       } catch (error) {
         try { void Promise.resolve(reader.cancel?.()).catch(() => {}); } catch {}

@@ -4,5 +4,10 @@
   "file": "foreground-segmentation-model-vitb16_384-int8.onnx",
   "dest": "microsoft-david/7b404af3cfa9c1fb8851bae03a20b4250608aa7b/foreground-segmentation-model-vitb16_384-int8.onnx",
   "size": 180404556,
-  "sha256": "07db5e75a4dc85f92ef339c6cbd0ba1edb008695f5661d5633f74a2aab91ad49"
+  "sha256": "07db5e75a4dc85f92ef339c6cbd0ba1edb008695f5661d5633f74a2aab91ad49",
+  "kucuk": {
+    "dest": "microsoft-david/7b404af3cfa9c1fb8851bae03a20b4250608aa7b/foreground-segmentation-model-vitb16_384-int8-k8.onnx",
+    "size": 114389648,
+    "sha256": "1616d882e770ba28a6eef71ca9e49397e401e2fa8253782c8074c3412b6ea96a"
+  }
 }

@@ -111,7 +111,8 @@ Standart production hazırlığı Vite ile aynı `.env`, `.env.local`, `.env.pro
 
 **Deploy (Vercel):** `vercel.json` `npm run build` çalıştırır; build önce
 `fetch:assets` ile etkin modelleri hazırlar. Opsiyonel bayraklar kapalıyken
-güncel manifest 15 indirilebilir dosya için 487.309.018 bayt tanımlar;
+güncel manifest 16 indirilebilir dosyayla 397.709.266 bayt yayınlar (derleme 505.462.472 bayt indirir: iki maske
+modelinin küçük kopyası asıl dosyadan üretilir, `scripts/kucuk-model.mjs`);
 10 runtime dosyası kurulu npm paketlerinden kopyalanır. Bu, indirme süresi
 veya her ziyaretçinin aktaracağı bayt sayısı değildir; önbellek ve kullanılan
 model yolları tarayıcı aktarımını belirler. Opsiyonel bayraklar toplamı artırır.

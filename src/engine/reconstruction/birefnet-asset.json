@@ -3,5 +3,10 @@
   "rev": "1ad01cef0f4101a285c5a3e0bd7f15597d93403f",
   "file": "onnx/model_fp16.onnx",
   "size": 114834127,
-  "sha256": "4059896039dfccb0f15b9080ff06d11d90e499449bb045e797055eb8901cf5f4"
+  "sha256": "4059896039dfccb0f15b9080ff06d11d90e499449bb045e797055eb8901cf5f4",
+  "kucuk": {
+    "dest": "jiabins0303/birefnet-lite-1024-webgpu/onnx/model_fp16-k8.onnx",
+    "size": 73095829,
+    "sha256": "9c1e3f7fab703c69c9622ecf998575aab10f4ea8f277a0b5715ed0b16497c367"
+  }
 }

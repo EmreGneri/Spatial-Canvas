@@ -3,6 +3,24 @@
 Sözleşmeye dokunan her değişiklik buraya yazılır (`ARCHITECTURE.md` kuralı: sessiz sapma yok).
 En yeni üstte.
 
+## 2027-01-01 — İlk fotoğrafta daha az indirme
+
+Site modelleri zaten sıkıştırarak gönderiyor; ilk fotoğrafta ağdan inen gerçek miktar yaklaşık 275 MB (dosya boyutları toplamı 345 MB idi). Bu
+değişiklikle yaklaşık 180 MB olur. Tarayıcıda canlı siteyle yan yana gözle karşılaştırıldı: sonuç hemen hemen aynı.
+
+- **İki maske modeli küçük kopyayla iner** (`src/kucukModel.ts`, `scripts/kucuk-model.mjs`): büyük ağırlıklar 64'lük bloklarla 8 bite yazılır,
+  tarayıcı onları eski boyuna açar. Graf, sayı türü ve dosya boyu aslıyla aynıdır; ekran kartı farklı bir iş görmez.
+  - DAViD 180,4 → 114,4 MB (ağda 141,7 → 82,1), BiRefNet 114,8 → 73,1 MB (ağda 82,0 → 45,2).
+  - Açma bedeli Node'da DAViD ~0,17 sn, BiRefNet ~0,6 sn; parça parça yapılır.
+- **Ölçüm (işlemcide, WebGPU'da değil):** DAViD'de 14 fotoğrafta maske sınırının yeri piksellerin binde 3,7'sinde değişti; fotoğrafa ±0,5/255
+  parazit eklemek binde 3,9 değiştiriyor. Tam hassas asla uzaklık aynı kaldı (binde 20,9 → 21,5). BiRefNet'te 6 fotoğrafta binde 0,8 (parazit
+  binde 0,3), örtüşme ortalama 0,9987, en kötü 0,9966; değişen pikseller kenar çizgisinde.
+- **Derinlik modeli (V2-small) küçültülmedi:** aynı yöntem derinliği ortalama binde 1,9, yer yer yüzde 8 değiştirdi; parazitin etkisi binde 0,14.
+- **Derleme:** `fetch:assets` asıl modelleri indirir, küçük kopyayı üretir ve özetini sabitlenen değerle karşılaştırır. Siteye yalnız küçük kopya
+  girer. Tam DAViD dosyası önbelleğinde olan ziyaretçi onu kullanmayı sürdürür.
+- **İlerleme yüzdesi:** canlı site dosya boyunu bildirmediği için yüzde görünmüyordu; boyu sabitlenen modellerde artık görünür.
+- Kontrol: `scripts/verify-kucuk-model.mjs` (yeni, `npm run verify` içinde).
+
 ## 2027-01-01 — Solid ve Splat görünümde yandan boşluklar, anlaşılır hata mesajları, takılmayan modeller
 
 Çevrimdışı ölçüldü (uygulamanın kendi geometri koduyla, bu bilgisayarın işlemcisinde). Splat dolgusuna Emre tarayıcıda baktı; telefonda

@@ -95,7 +95,7 @@ try {
   const allFlags = { VITE_DAVID_PHOTO: '1', VITE_MOGE2_PHOTO: '1', VITE_FAST_MASK: '1' };
   const allAssets = assetManifest(allFlags);
   const defaults = assetManifest({}).map(asset => asset.path);
-  assert.ok(defaults.some(path => /microsoft-david\/[a-f0-9]{40}\/.*int8\.onnx$/.test(path)), 'default int8 DAViD mask must still ship');
+  assert.ok(defaults.some(path => /microsoft-david\/[a-f0-9]{40}\/.*int8-k8\.onnx$/.test(path)), 'default int8 DAViD mask must still ship, as the small copy');
   assert.ok(!defaults.some(path => /microsoft-david\/(depth|foreground)-.*\.onnx$/.test(path)), 'fp32 DAViD must require its build flag');
   assert.ok(!defaults.some(path => /moge-2|selfie_multiclass|video-depth-anything/.test(path)), 'optional local models must not leak into the default build');
   assert.ok(defaults.includes('models/mediapipe/selfie_segmenter.tflite'), 'separation-on live video uses the selfie mask by default');

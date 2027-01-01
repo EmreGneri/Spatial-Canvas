@@ -54,6 +54,7 @@ import { drawReduced } from '../drawReduced.ts';
 // doğrudur ve webgpu yoktur.
 import * as ort from 'onnxruntime-web/webgpu';
 import { ilerlemeliGetir } from '../../indirmeIlerleme.ts';
+import { kucukAc } from '../../kucukModel.ts';
 import birefnetAsset from './birefnet-asset.json' with { type: 'json' };
 import { dilateAndFeatherMask, keepMainComponents, resampleBilinear } from './silhouette.ts';
 import { localInference, localInferenceAvailable } from '../sidecarClient.ts';
@@ -90,7 +91,8 @@ const NORM_STD = 256;
  * Kapatmak için false: fotoğraf yolu eskisi gibi yardımcı → IS-Net olur.
  */
 export const TARAYICI_BIREFNET = true;
-const BIREFNET_PATH = `/models/${birefnetAsset.repo}/${birefnetAsset.file}`;
+/** Site, ağırlıkları 8 bit taşıyan küçük kopyayı sunar; kucukAc onu asıl boyuna açar. */
+const BIREFNET_PATH = `/models/${birefnetAsset.kucuk.dest}`;
 /** Bu oranlar dışında maske "model pes etti" sayılır (ui/maskeKarari.ts üst ucu ile aynı). */
 const BIREFNET_MIN_ORAN = 0.001;
 const BIREFNET_MAX_ORAN = 0.92;
@@ -141,11 +143,11 @@ export async function loadSegmentationModel(device: 'wasm' | 'webgpu' = 'webgpu'
 
 let birefnetSession: ort.InferenceSession | null = null;
 let yukleBirefnet: (() => Promise<ort.InferenceSession>) | null = null;
-/** İlk hatadan sonra oturum boyunca kapalı: 115 MB her fotoğrafta yeniden inmesin, OOM tekrarlanmasın. */
+/** İlk hatadan sonra oturum boyunca kapalı: model her fotoğrafta yeniden inmesin, OOM tekrarlanmasın. */
 let birefnetKapali = false;
 let birefnetDownload: Promise<ArrayBuffer> | null = null;
 function downloadBirefnet() {
-  return birefnetDownload ??= ilerlemeliGetir(BIREFNET_PATH, 'BiRefNet nesne ayırma modeli', undefined, undefined, birefnetAsset)
+  return birefnetDownload ??= ilerlemeliGetir(BIREFNET_PATH, 'BiRefNet nesne ayırma modeli', undefined, undefined, birefnetAsset.kucuk).then(kucukAc)
     .catch(error => { birefnetDownload = null; throw error; });
 }
 

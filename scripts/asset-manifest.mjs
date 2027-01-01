@@ -61,7 +61,10 @@ export function assetManifest(env = process.env) {
     file: 'model.onnx', size: 140852051,
   };
   MOGE.dest = join(modelRoot, MOGE.repo, MOGE.file);
-  const EXTRA_MODELS = [BIREFNET, { ...DAVID_MASK_INT8, dest: join(modelRoot, DAVID_MASK_INT8.dest) },
+  // Siteye küçük kopya girer (src/kucukModel.ts); fetch-assets onu asıl dosyadan üretir, asıl dosya yayınlanmaz.
+  const kucuk = ({ kucuk: k, ...asil }) => ({ ...k, dest: join(modelRoot, k.dest),
+    asil: { path: asil.dest, url: `https://huggingface.co/${asil.repo}/resolve/${asil.rev}/${asil.file}`, size: asil.size, sha256: asil.sha256 } });
+  const EXTRA_MODELS = [kucuk(BIREFNET), kucuk({ ...DAVID_MASK_INT8, dest: join(modelRoot, DAVID_MASK_INT8.dest) }),
     ...(env.VITE_MOGE2_PHOTO === '1' ? [MOGE] : [])];
   // DAViD insan derinliği (?derinlik=david açar; varsayılan kapalı). LİSANS: MIT (microsoft/DAViD
   // README + model kartları). HF değil, Microsoft'un Azure statik deposu; dosya adları sürüm
@@ -91,7 +94,7 @@ export function assetManifest(env = process.env) {
       path: join(modelRoot, repo, model.file), url: `https://huggingface.co/${repo}/resolve/${rev}/${model.file}`,
     }))),
     ...[FACE_LANDMARKER, SELFIE_MASK, ...EXTRA_MODELS, ...URL_MODELS, ...(env.VITE_FAST_MASK === '1' ? [MULTICLASS_MASK] : [])].map(model => ({
-      ...model, path: model.dest, url: model.url ?? `https://huggingface.co/${model.repo}/resolve/${model.rev}/${model.file}`,
+      ...model, path: model.dest, url: model.asil?.url ?? model.url ?? `https://huggingface.co/${model.repo}/resolve/${model.rev}/${model.file}`,
     })),
     ...ORT_FILES.map(file => ({ path: `ort/${file}`, source: `node_modules/onnxruntime-web/dist/${file}` })),
     ...MP_WASM_FILES.map(file => ({ path: `mediapipe-wasm/${file}`, source: `node_modules/@mediapipe/tasks-vision/wasm/${file}` })),

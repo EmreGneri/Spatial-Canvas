@@ -9,8 +9,8 @@ export function installPhotoModelFixtures() {
       if (url.endsWith('/src/engine/vision/david-mask-asset.json')
         || url.endsWith('/src/engine/reconstruction/birefnet-asset.json')) {
         const descriptor = JSON.parse(Buffer.from(loaded.source).toString());
-        return { ...loaded, source: JSON.stringify({ ...descriptor, size: 8,
-          sha256: createHash('sha256').update(Buffer.alloc(8)).digest('hex') }) };
+        const fixture = { size: 8, sha256: createHash('sha256').update(Buffer.alloc(8)).digest('hex') };
+        return { ...loaded, source: JSON.stringify({ ...descriptor, ...fixture, kucuk: { ...descriptor.kucuk, ...fixture } }) };
       }
       return loaded;
     },
